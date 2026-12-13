@@ -5,6 +5,7 @@ import {
   AudioLines,
   BookOpen,
   Briefcase,
+  BookMarked,
   CheckCircle2,
   Compass,
   Flame,
@@ -42,6 +43,12 @@ import {
   deleteVocabularyWord,
   loadDailyLogs,
   loadSpeakingSessions,
+  loadMistakeVault,
+  loadAssessmentHistory,
+  saveAssessmentRecord,
+  saveMistakeRecord,
+  markMistakeReviewed,
+  deleteMistakeRecord,
   loadUserProfile,
   loadVocabulary,
   recordCommonMistake,
@@ -53,8 +60,11 @@ import {
 } from './services/storageService';
 import {
   AppSection,
+  AssessmentHistoryItem,
   DailyProgressRecord,
   LearningLevel,
+  LevelAssessmentResult,
+  MistakeVaultItem,
   LessonUnit,
   SessionMode,
   SpeakingSessionRecord,
@@ -82,6 +92,7 @@ import {
 import { InterviewView } from './components/InterviewView';
 import { ProgressHistoryView } from './components/ProgressHistoryView';
 import { LevelAssessmentModal } from './components/LevelAssessmentModal';
+import { MistakeVaultView } from './components/MistakeVaultView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 function formatCloudSaveError(err: unknown, actionLabel: string): string {
@@ -95,7 +106,7 @@ function formatCloudSaveError(err: unknown, actionLabel: string): string {
   return `Could not save ${actionLabel}. Please try again.`;
 }
 
-const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson'];
+const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson', 'vault'];
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -112,6 +123,8 @@ export default function App() {
   const [sessions, setSessions] = useState<SpeakingSessionRecord[]>([]);
   const [vocabList, setVocabList] = useState<VocabularyItem[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyProgressRecord[]>([]);
+  const [mistakeVault, setMistakeVault] = useState<MistakeVaultItem[]>([]);
+  const [assessmentHistory, setAssessmentHistory] = useState<AssessmentHistoryItem[]>([]);
 
   const updateProfileState = useCallback((next: UserProfile) => {
     profileRef.current = next;
@@ -198,6 +211,8 @@ export default function App() {
       setSessions([]);
       setVocabList([]);
       setDailyLogs([]);
+      setMistakeVault([]);
+      setAssessmentHistory([]);
       setDataLoading(false);
       return;
     }
@@ -214,15 +229,19 @@ export default function App() {
         updateProfileState(loadedProfile);
         setActiveTopic(loadedProfile.preferredTopic || 'Daily Life');
 
-        const [loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
+        const [loadedSessions, loadedVocab, loadedDaily, loadedMistakes, loadedAssessments] = await Promise.all([
           loadSpeakingSessions(uid),
           loadVocabulary(uid),
           loadDailyLogs(uid),
+          loadMistakeVault(uid),
+          loadAssessmentHistory(uid),
         ]);
         if (cancelled) return;
         setSessions(loadedSessions);
         setVocabList(loadedVocab);
         setDailyLogs(loadedDaily);
+        setMistakeVault(loadedMistakes);
+        setAssessmentHistory(loadedAssessments);
 
         const nextLesson =
           LESSON_CURRICULUM.find((l) => l.id === loadedProfile.currentLessonId) ||
@@ -330,7 +349,7 @@ export default function App() {
     }
   };
 
-  const handleApplyAssessedLevel = async (level: LearningLevel) => {
+  const handleApplyAssessedLevel = async (level: LearningLevel, assessment?: LevelAssessmentResult) => {
     const meta = LEARNING_LEVELS.find((l) => l.id === level) || LEARNING_LEVELS[0];
     const nextLesson = getNextRecommendedLesson(profileRef.current.completedLessons || [], level);
     try {
@@ -341,7 +360,11 @@ export default function App() {
       });
       updateProfileState(updated);
       setActiveLesson(nextLesson);
-      showToast(`Learning level updated to ${meta.shortLabel}.`);
+      if (assessment?.cefrLevel && assessment.scores) {
+        const savedAssessment = await saveAssessmentRecord(uid, assessment);
+        setAssessmentHistory((previous) => [savedAssessment, ...previous].slice(0, 20));
+      }
+      showToast(`Learning level updated to ${assessment?.cefrLevel || meta.shortLabel}.`);
     } catch (err) {
       console.error(err);
       showToast(formatCloudSaveError(err, 'learning level'), 'error');
@@ -356,6 +379,30 @@ export default function App() {
         console.error(err);
         showToast(formatCloudSaveError(err, 'grammar note'), 'error');
       });
+  };
+
+  const handleDeleteMistake = async (mistakeId: string) => {
+    try {
+      await deleteMistakeRecord(uid, mistakeId);
+      setMistakeVault((previous) => previous.filter((item) => item.id !== mistakeId));
+      showToast('Correction removed from your Mistake Vault.');
+    } catch (err) {
+      console.error(err);
+      showToast(formatCloudSaveError(err, 'saved correction'), 'error');
+      throw err;
+    }
+  };
+
+  const handleMarkMistakeReviewed = async (item: MistakeVaultItem) => {
+    try {
+      const updated = await markMistakeReviewed(uid, item);
+      setMistakeVault((previous) => previous.map((entry) => entry.id === item.id ? updated : entry));
+      showToast('Review progress saved.');
+    } catch (err) {
+      console.error(err);
+      showToast(formatCloudSaveError(err, 'review progress'), 'error');
+      throw err;
+    }
   };
 
   const handleSaveWord = async (vocab: SuggestedVocab) => {
@@ -446,6 +493,18 @@ export default function App() {
         correctionsCount: payload.correctionsCount,
       });
       setSessions((prev) => [saved, ...prev]);
+
+      const newCorrections = payload.transcript.filter(
+        (message) => message.role === 'user' && message.correction?.hasMistake
+      );
+      if (newCorrections.length > 0) {
+        const savedMistakes = await Promise.all(
+          newCorrections.map((message) =>
+            saveMistakeRecord(uid, message.correction!, message.text, payload.level)
+          )
+        );
+        setMistakeVault((previous) => [...savedMistakes.reverse(), ...previous].slice(0, 100));
+      }
 
       const minutes = Math.max(1, Math.round(payload.durationSeconds / 60));
       const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profileRef.current, {
@@ -671,6 +730,7 @@ export default function App() {
     { id: 'interview', label: 'Interview Practice', icon: Briefcase },
     { id: 'progress', label: 'Dashboard', icon: TrendingUp },
     { id: 'history', label: 'Speaking Sessions', icon: History },
+    { id: 'vault', label: 'Mistake Vault', icon: BookMarked },
   ];
 
   const isPracticeTabActive = PRACTICE_SECTIONS.includes(section);
@@ -819,6 +879,7 @@ export default function App() {
                 { id: 'grammar' as AppSection, label: 'Grammar' },
                 { id: 'pronunciation' as AppSection, label: 'Pronunciation' },
                 { id: 'interview' as AppSection, label: 'Interview' },
+                { id: 'vault' as AppSection, label: 'Mistake Vault' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -925,6 +986,14 @@ export default function App() {
             <InterviewView onStartInterviewRoom={launchInterviewRoom} />
           )}
 
+          {section === 'vault' && (
+            <MistakeVaultView
+              items={mistakeVault}
+              onDelete={handleDeleteMistake}
+              onMarkReviewed={handleMarkMistakeReviewed}
+            />
+          )}
+
           {(section === 'progress' || section === 'history') && (
             <ProgressHistoryView
               activeTab={section}
@@ -934,6 +1003,9 @@ export default function App() {
               dailyLogs={dailyLogs}
               savedVocabCount={vocabList.length}
               masteredVocabCount={vocabList.filter((w) => w.mastered).length}
+              mistakeVaultCount={mistakeVault.length}
+              assessmentHistory={assessmentHistory}
+              onOpenMistakeVault={() => setSection('vault')}
               onOpenAssessment={() => setAssessmentOpen(true)}
               onStartSpeaking={() => setSection('speak')}
               onResumeLesson={openLesson}
@@ -993,7 +1065,7 @@ export default function App() {
         isOpen={assessmentOpen}
         currentLevel={profile.level}
         onClose={() => setAssessmentOpen(false)}
-        onApplyLevel={(lvl) => void handleApplyAssessedLevel(lvl)}
+        onApplyLevel={(lvl, result) => void handleApplyAssessedLevel(lvl, result)}
       />
 
       {/* Non-intrusive Save / Error Toast */}
