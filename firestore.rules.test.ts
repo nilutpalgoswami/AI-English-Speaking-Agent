@@ -398,6 +398,37 @@ class FirestoreRuleEngine {
       const [, userId, sub, docId] = parts;
       const parentExists = this.docs.has(`users/${userId}`);
 
+      if (sub === 'mistakes' || sub === 'assessments') {
+        if (op === 'get') return isSignedIn && auth.uid === userId && isValidId(docId) && (existing === null || existing.userId === auth.uid);
+        if (op === 'create') {
+          if (!payload) return false;
+          const valid = sub === 'mistakes'
+            ? this.isValidMistake(payload, userId, auth)
+            : this.isValidAssessment(payload, userId, auth);
+          const timestamps = sub === 'mistakes'
+            ? payload.createdAt === SERVER_TIME && payload.updatedAt === SERVER_TIME && payload.reviewCount === 0 && payload.lastReviewedAt === null
+            : payload.createdAt === SERVER_TIME;
+          const ok = isVerified && isValidId(userId) && isValidId(docId) && auth.uid === userId && valid && timestamps && parentExists;
+          if (ok) this.docs.set(clean, { ...payload });
+          return ok;
+        }
+        if (op === 'update') {
+          if (sub !== 'mistakes' || !payload || !existing) return false;
+          const incoming = { ...existing, ...payload };
+          const ok = isVerified && auth.uid === userId && this.isValidMistake(incoming, userId, auth) &&
+            incoming.createdAt === existing.createdAt && incoming.lastReviewedAt === SERVER_TIME &&
+            incoming.updatedAt === SERVER_TIME && incoming.reviewCount === (existing.reviewCount as number) + 1 &&
+            affectedKeysOnly(incoming, existing, ['reviewCount', 'lastReviewedAt', 'updatedAt']);
+          if (ok) this.docs.set(clean, incoming);
+          return ok;
+        }
+        if (op === 'delete') {
+          const ok = isVerified && auth.uid === userId && existing !== null && existing.userId === auth.uid;
+          if (ok) this.docs.delete(clean);
+          return ok;
+        }
+      }
+
       if (sub === 'dailyLogs') {
         if (op === 'get') {
           return (
