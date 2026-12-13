@@ -193,6 +193,44 @@ export async function generateFastTextContent(
 }
 
 /**
+ * Streaming low-latency text/multimodal call for sentence-by-sentence conversational voice:
+ * streams tokens from gemini-3.5-flash-lite (ThinkingLevel.MINIMAL) with automatic failover
+ * to gemini-4-hydrogen (ThinkingLevel.LOW) if quota/availability limits are hit.
+ */
+export async function generateFastTextStream(
+  params: Omit<GenerateContentParameters, 'model'>
+): Promise<AsyncGenerator<GenerateContentResponse>> {
+  const ai = getAi();
+  const now = Date.now();
+  const skipLite = now < liteQuotaCooldownUntil;
+
+  if (!skipLite) {
+    try {
+      return await ai.models.generateContentStream({
+        ...params,
+        model: GEMINI_MODELS.textFallback,
+        config: adaptConfigForLiteModel(params.config),
+      });
+    } catch (liteErr) {
+      const { retryable, isDailyQuota } = isQuotaOrAvailabilityError(liteErr);
+      if (!retryable) {
+        throw liteErr;
+      }
+      liteQuotaCooldownUntil = Date.now() + (isDailyQuota ? 15 * 60_000 : 30_000);
+      console.warn(
+        `[Linguora Gemini Stream] ${GEMINI_MODELS.textFallback} quota/availability limit reached — failing over to ${GEMINI_MODELS.text}.`
+      );
+    }
+  }
+
+  return await ai.models.generateContentStream({
+    ...params,
+    model: GEMINI_MODELS.text,
+    config: adaptConfigForPrimaryModel(params.config),
+  });
+}
+
+/**
  * Calls Gemini text/multimodal generateContent with automatic quota failover:
  * gemini-4-hydrogen -> gemini-3.5-flash-lite.
  * Never fabricates fake data; propagates real errors cleanly if both models fail.

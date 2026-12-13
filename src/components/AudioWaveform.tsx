@@ -45,7 +45,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
         ? 0.01
         : status === 'speaking'
           ? 0.11
-          : status === 'thinking' || status === 'understanding'
+          : status === 'processing' || status === 'generating'
             ? 0.08
             : status === 'reconnecting'
               ? 0.07
@@ -66,10 +66,10 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
         grad.addColorStop(0, isDark ? '#14B8A6' : '#0F766E');
         grad.addColorStop(0.5, isDark ? '#2DD4BF' : '#0D9488');
         grad.addColorStop(1, isDark ? '#14B8A6' : '#0F766E');
-      } else if (status === 'reconnecting') {
+      } else if (status === 'reconnecting' || status === 'interrupted') {
         grad.addColorStop(0, isDark ? '#F59E0B' : '#D97706');
         grad.addColorStop(1, isDark ? '#FBBF24' : '#F59E0B');
-      } else if (status === 'thinking' || status === 'understanding' || status === 'connecting') {
+      } else if (status === 'processing' || status === 'generating' || status === 'connecting') {
         grad.addColorStop(0, isDark ? '#5EEAD4' : '#0D9488');
         grad.addColorStop(1, isDark ? '#38BDF8' : '#0284C7');
       } else {
@@ -85,24 +85,26 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
 
         let target = 0.08;
         if (status === 'listening' && !muted) {
-          // Real acoustic amplitude drives the bars; calm baseline when room is quiet
           const ripple = Math.sin(phase * 1.5 + i * 0.45) * 0.5 + 0.5;
-          target = 0.08 + envelope * (0.06 + liveAmp * 0.88 * (0.45 + 0.55 * ripple));
+          target = 0.08 + envelope * (0.05 + liveAmp * 0.88 * (0.45 + 0.55 * ripple));
         } else if (status === 'speaking') {
-          const waveA = Math.sin(phase * 1.3 + i * 0.4) * 0.5 + 0.5;
-          const waveB = Math.cos(phase * 0.85 - i * 0.25) * 0.5 + 0.5;
-          const energy = Math.max(0.24, liveAmp);
-          target = 0.1 + envelope * energy * (0.35 + 0.65 * waveA * waveB);
+          // Strict real-audio animation: zero false waves when no audible signal is rendering
+          if (liveAmp > 0.01) {
+            const waveA = Math.sin(phase * 1.3 + i * 0.4) * 0.5 + 0.5;
+            const waveB = Math.cos(phase * 0.85 - i * 0.25) * 0.5 + 0.5;
+            target = 0.09 + envelope * liveAmp * (0.4 + 0.6 * waveA * waveB);
+          } else {
+            target = 0.07 + envelope * 0.03;
+          }
         } else if (
-          status === 'thinking' ||
-          status === 'understanding' ||
+          status === 'processing' ||
+          status === 'generating' ||
           status === 'connecting' ||
           status === 'reconnecting'
         ) {
           const pulse = Math.sin(phase * 1.4 - i * 0.35) * 0.5 + 0.5;
-          target = 0.08 + envelope * (0.1 + 0.2 * pulse);
+          target = 0.08 + envelope * (0.08 + 0.16 * pulse);
         } else {
-          // Completely calm flatline acoustic studio rest state when idle or muted
           target = 0.07 + envelope * 0.03;
         }
 
@@ -128,7 +130,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
     <canvas
       ref={canvasRef}
       aria-label="Live audio waveform"
-      className="h-14 w-full max-w-md mx-auto block"
+      className="h-12 sm:h-14 w-full max-w-md mx-auto block"
     />
   );
 };

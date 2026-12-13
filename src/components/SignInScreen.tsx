@@ -40,7 +40,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
             <Mic className="w-4.5 h-4.5" />
           </div>
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-            SpeakUp AI
+            Linguora AI
           </span>
         </div>
 
@@ -67,7 +67,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 Build real spoken English confidence — purely by speaking.
               </h1>
               <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
-                Speak naturally in English, Assamese, or Anglo-Assamese. Your personal AI tutor listens continuously, guides every sentence gently, and tracks your growth from Level 0 to Level 5.
+                Speak naturally in Assamese, Anglo-Assamese, or English. Your real-time AI speaking partner guides you smoothly from Stage 1 Comfort (A1) to fluent English (C2).
               </p>
             </div>
 
@@ -95,10 +95,10 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
               <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-4 space-y-1.5">
                 <GraduationCap className="w-5 h-5 text-teal-700 dark:text-teal-400" />
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Level 0 → Level 5
+                  CEFR A1 → C2
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Step-by-step path from zero grammar to fluent professional English.
+                  5 progressive stages from warm Anglo-Assamese comfort to fluent mastery.
                 </p>
               </div>
             </div>

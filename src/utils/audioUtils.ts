@@ -1,8 +1,10 @@
 import { safeApiFetch } from './apiClient';
+import { PcmStreamPlayer } from './pcmWorkletPlayer';
 
 /**
- * Audio encoding, decoding, AudioContext unlock, streaming 24kHz PCM playback,
- * English TTS (streaming Gemini + device-native fallback), and dedicated Assamese TTS.
+ * Audio encoding, decoding, synchronous AudioContext unlock, AudioWorklet 24kHz PCM streaming
+ * (supporting Gemini Native Streaming TTS, optional ElevenLabs Flash Streaming TTS, and
+ * device-native English voice fallback), plus dedicated Assamese speech playback.
  */
 
 export function float32ToPcm16Base64(float32: Float32Array): string {
@@ -113,10 +115,6 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-/**
- * Pick the most compact speech-optimized MediaRecorder mimeType supported on
- * Android Chrome, desktop Chrome/Brave, and iOS/Safari.
- */
 export function pickBestRecorderOptions(): MediaRecorderOptions {
   if (typeof MediaRecorder === 'undefined') return {};
   const candidates = [
@@ -135,12 +133,14 @@ export function pickBestRecorderOptions(): MediaRecorderOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Shared unlocked AudioContext & playback cancellation registry
+// Shared unlocked AudioContext, AudioWorklet Player & single-player guard
 // ---------------------------------------------------------------------------
 
 let sharedOutputCtx: AudioContext | null = null;
+let sharedWorkletPlayer: PcmStreamPlayer | null = null;
+let sharedWorkletReadyPromise: Promise<PcmStreamPlayer | null> | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
-let activeStreamAbort: AbortController | null = null;
+let activeStreamAborts: Set<AbortController> = new Set();
 let activeScheduledNodes: AudioBufferSourceNode[] = [];
 let playbackGeneration = 0;
 
@@ -158,6 +158,8 @@ export function unlockAudioOutputContext(): AudioContext | null {
 
     if (!sharedOutputCtx || sharedOutputCtx.state === 'closed') {
       sharedOutputCtx = new AudioCtx({ sampleRate: 24000 });
+      sharedWorkletPlayer = null;
+      sharedWorkletReadyPromise = null;
     }
     if (sharedOutputCtx.state === 'suspended') {
       void sharedOutputCtx.resume().catch(() => {});
@@ -174,7 +176,9 @@ export function unlockAudioOutputContext(): AudioContext | null {
       // ignore unlock poke error
     }
 
-    // Also warm browser voice list early for instant device-voice fallback if needed
+    // Pre-initialize the AudioWorklet player early so first audio chunk renders immediately
+    void getSharedPcmStreamPlayer();
+
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.getVoices();
@@ -200,16 +204,47 @@ export function getSharedOutputAudioContext(): AudioContext | null {
   return sharedOutputCtx;
 }
 
+export async function getSharedPcmStreamPlayer(): Promise<PcmStreamPlayer | null> {
+  const ctx = getSharedOutputAudioContext();
+  if (!ctx) return null;
+
+  if (sharedWorkletPlayer) return sharedWorkletPlayer;
+  if (!sharedWorkletReadyPromise) {
+    sharedWorkletReadyPromise = (async () => {
+      const player = new PcmStreamPlayer(ctx);
+      await player.init();
+      sharedWorkletPlayer = player;
+      return player;
+    })().catch(() => {
+      sharedWorkletReadyPromise = null;
+      return null;
+    });
+  }
+  return sharedWorkletReadyPromise;
+}
+
+export function getExistingPcmStreamPlayer(): PcmStreamPlayer | null {
+  return sharedWorkletPlayer;
+}
+
+export function getPlaybackGeneration(): number {
+  return playbackGeneration;
+}
+
 export function stopActiveAudioPlayback(): void {
   playbackGeneration += 1;
 
-  if (activeStreamAbort) {
+  for (const ctrl of activeStreamAborts) {
     try {
-      activeStreamAbort.abort();
+      ctrl.abort();
     } catch {
       // ignore
     }
-    activeStreamAbort = null;
+  }
+  activeStreamAborts.clear();
+
+  if (sharedWorkletPlayer) {
+    sharedWorkletPlayer.clear();
   }
 
   for (const node of activeScheduledNodes) {
@@ -238,10 +273,6 @@ export function stopActiveAudioPlayback(): void {
   }
 }
 
-/**
- * Play a base64-encoded WAV/MP3 clip using the pre-unlocked shared AudioContext first
- * (prevents Android Chrome async autoplay failures), falling back to HTMLAudioElement.
- */
 export async function playBase64Audio(
   base64: string,
   mimeType = 'audio/wav',
@@ -249,7 +280,7 @@ export async function playBase64Audio(
 ): Promise<void> {
   stopActiveAudioPlayback();
   const gen = playbackGeneration;
-  const clampedRate = Math.min(1.3, Math.max(0.7, playbackRate));
+  const clampedRate = Math.min(1.25, Math.max(0.85, playbackRate));
 
   const ctx = getSharedOutputAudioContext();
   if (ctx) {
@@ -269,7 +300,16 @@ export async function playBase64Audio(
         src.playbackRate.value = clampedRate;
         src.connect(ctx.destination);
         activeScheduledNodes.push(src);
+
+        // Safety watchdog prevents hang if Android suspends context mid-playback
+        const maxMs = Math.max(2500, (decoded.duration / clampedRate) * 1000 + 2000);
+        const timer = window.setTimeout(() => {
+          activeScheduledNodes = activeScheduledNodes.filter((n) => n !== src);
+          resolve();
+        }, maxMs);
+
         src.onended = () => {
+          window.clearTimeout(timer);
           activeScheduledNodes = activeScheduledNodes.filter((n) => n !== src);
           resolve();
         };
@@ -277,7 +317,7 @@ export async function playBase64Audio(
       });
       return;
     } catch {
-      // Fall through to HTMLAudioElement if decodeAudioData fails on a specific codec
+      // Fall through to HTMLAudioElement
     }
   }
 
@@ -313,7 +353,6 @@ export function getBestEnglishBrowserVoice(): SpeechSynthesisVoice | null {
   const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
   if (!englishVoices.length) return null;
 
-  // Prefer natural/neural/Google voices, especially clear en-IN / en-GB / en-US
   const score = (v: SpeechSynthesisVoice): number => {
     let s = 0;
     const name = v.name.toLowerCase();
@@ -321,7 +360,7 @@ export function getBestEnglishBrowserVoice(): SpeechSynthesisVoice | null {
     if (name.includes('natural') || name.includes('google') || name.includes('neural')) s += 40;
     if (lang === 'en-in') s += 20;
     else if (lang === 'en-gb' || lang === 'en-us') s += 15;
-    if (v.localService) s += 8; // Instant local synthesis on slow mobile internet
+    if (v.localService) s += 8;
     return s;
   };
 
@@ -337,6 +376,7 @@ export function speakWithDeviceEnglishVoice(
   options: {
     speechSpeed?: number;
     onPlaybackStart?: () => void;
+    keepGeneration?: boolean;
   } = {}
 ): Promise<{ engine: string }> {
   const cleaned = text.trim();
@@ -345,7 +385,9 @@ export function speakWithDeviceEnglishVoice(
     return Promise.reject(new Error('Device speech synthesis is not supported in this browser.'));
   }
 
-  stopActiveAudioPlayback();
+  if (!options.keepGeneration) {
+    stopActiveAudioPlayback();
+  }
   const gen = playbackGeneration;
 
   return new Promise((resolve, reject) => {
@@ -357,29 +399,46 @@ export function speakWithDeviceEnglishVoice(
     } else {
       utter.lang = 'en-US';
     }
-    utter.rate = Math.min(1.25, Math.max(0.75, options.speechSpeed ?? 1));
+    utter.rate = Math.min(1.25, Math.max(0.85, options.speechSpeed ?? 1));
     utter.pitch = 1;
 
     let started = false;
+    let settled = false;
+    const finish = (engine: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(watchdog);
+      resolve({ engine });
+    };
+
+    // Guard against Chrome SpeechSynthesis occasionally stalling without firing onend
+    const approxDurationMs = Math.max(4500, Math.min(25_000, cleaned.length * 95 + 3500));
+    const watchdog = window.setTimeout(() => {
+      finish('device-timeout-recovered');
+    }, approxDurationMs);
+
     utter.onstart = () => {
       if (gen !== playbackGeneration) return;
       started = true;
       options.onPlaybackStart?.();
     };
     utter.onend = () => {
-      resolve({ engine: voice ? `device-${voice.lang}` : 'device-speech' });
+      finish(voice ? `device-${voice.lang}` : 'device-speech');
     };
     utter.onerror = (ev) => {
+      window.clearTimeout(watchdog);
       if (gen !== playbackGeneration || ev.error === 'canceled' || ev.error === 'interrupted') {
-        resolve({ engine: 'cancelled' });
+        finish('cancelled');
         return;
       }
-      reject(new Error(`Device voice error: ${ev.error}`));
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Device voice error: ${ev.error}`));
+      }
     };
 
-    // Fallback in case some Android browsers don't fire onstart immediately
     window.setTimeout(() => {
-      if (!started && gen === playbackGeneration) {
+      if (!started && !settled && gen === playbackGeneration) {
         started = true;
         options.onPlaybackStart?.();
       }
@@ -390,7 +449,7 @@ export function speakWithDeviceEnglishVoice(
 }
 
 // ---------------------------------------------------------------------------
-// Streaming Gemini TTS (/api/tts/stream -> gapless 24kHz PCM playback)
+// Streaming PCM TTS via AudioWorklet Ring Buffer (Gemini OR ElevenLabs)
 // ---------------------------------------------------------------------------
 
 export interface StreamingTtsResult {
@@ -402,35 +461,36 @@ export interface StreamingTtsResult {
 }
 
 /**
- * Streams 24kHz 16-bit LE PCM audio chunks from /api/tts/stream and plays the
- * VERY FIRST chunk immediately through the pre-unlocked shared AudioContext.
- * Automatically falls back to unary /api/tts or device English voice if needed.
+ * Fetches /api/tts/stream (which streams 24kHz 16-bit LE PCM from Gemini OR optional ElevenLabs)
+ * and pipes chunks directly into a PcmStreamPlayer (AudioWorklet ring buffer).
+ * Returns chunks pushed without clearing the ring buffer when `appendToPlayer` is provided
+ * (enabling gapless multi-sentence streaming!).
  */
-export async function playStreamingTTS(
+export async function streamSentenceIntoPcmPlayer(
   text: string,
+  player: PcmStreamPlayer,
+  generation: number,
   options: {
     voiceName?: string;
     level?: string;
     speechSpeed?: number;
     language?: 'english' | 'assamese';
-    onPlaybackStart?: (firstChunkMs: number) => void;
-    onEnergy?: (rms: number) => void;
-    allowDeviceFallback?: boolean;
+    provider?: 'gemini' | 'elevenlabs';
+    signal?: AbortSignal;
+    onFirstChunk?: (firstChunkMs: number, provider: string) => void;
   } = {}
-): Promise<StreamingTtsResult> {
-  const cleaned = text.trim();
-  if (!cleaned) {
-    return { audioBase64: '', mimeType: 'audio/wav', engine: 'none' };
-  }
-
-  stopActiveAudioPlayback();
-  const gen = playbackGeneration;
+): Promise<{ pcmChunks: string[]; engine: string; firstChunkMs?: number }> {
   const controller = new AbortController();
-  activeStreamAbort = controller;
-
+  activeStreamAborts.add(controller);
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
   const t0 = performance.now();
-  const clampedSpeed = Math.min(1.3, Math.max(0.7, options.speechSpeed ?? 1));
-  const language = options.language || 'english';
 
   try {
     const res = await fetch('/api/tts/stream', {
@@ -438,11 +498,12 @@ export async function playStreamingTTS(
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        text: cleaned,
+        text: text.trim(),
         voiceName: options.voiceName || 'Zephyr',
         level: options.level || 'level0',
-        speechSpeed: clampedSpeed,
-        language,
+        speechSpeed: Math.min(1.25, Math.max(0.85, options.speechSpeed ?? 1)),
+        language: options.language || 'english',
+        provider: options.provider || 'gemini',
       }),
     });
 
@@ -455,76 +516,20 @@ export async function playStreamingTTS(
       throw new Error(`Unexpected streaming TTS content type: ${contentType}`);
     }
 
-    const ctx = getSharedOutputAudioContext();
-    if (!ctx) {
-      throw new Error('AudioContext unavailable for streaming playback.');
-    }
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
-
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let lineBuffer = '';
-    let nextStartTime = 0;
     let firstChunkMs: number | undefined;
-    let firstPlayMs: number | undefined;
-    let startedNotified = false;
+    let engine = 'gemini-3.8-flash-lite-tts-stream';
     const pcmChunks: string[] = [];
-    let lastNode: AudioBufferSourceNode | null = null;
     let streamError: string | null = null;
-
-    const schedulePcmChunk = (b64: string, sampleRate = 24000) => {
-      if (gen !== playbackGeneration) return;
-      pcmChunks.push(b64);
-
-      const float32 = pcm16Base64ToFloat32(b64);
-      if (float32.length === 0) return;
-
-      // Compute acoustic energy for live waveform visualization
-      if (options.onEnergy) {
-        let sum = 0;
-        const step = Math.max(1, Math.floor(float32.length / 64));
-        let count = 0;
-        for (let i = 0; i < float32.length; i += step) {
-          sum += float32[i] * float32[i];
-          count += 1;
-        }
-        options.onEnergy(Math.min(1, Math.sqrt(sum / Math.max(1, count)) * 3.8));
-      }
-
-      const audioBuf = ctx.createBuffer(1, float32.length, sampleRate);
-      audioBuf.copyToChannel(float32, 0);
-
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuf;
-      source.playbackRate.value = clampedSpeed;
-      source.connect(ctx.destination);
-
-      const now = ctx.currentTime;
-      const startAt = Math.max(now + 0.015, nextStartTime);
-      source.start(startAt);
-      nextStartTime = startAt + audioBuf.duration / clampedSpeed;
-
-      activeScheduledNodes.push(source);
-      lastNode = source;
-      source.onended = () => {
-        activeScheduledNodes = activeScheduledNodes.filter((n) => n !== source);
-      };
-
-      if (!startedNotified) {
-        startedNotified = true;
-        firstPlayMs = Math.round(performance.now() - t0);
-        options.onPlaybackStart?.(firstChunkMs ?? firstPlayMs);
-      }
-    };
 
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (gen !== playbackGeneration) {
+      if (generation !== playbackGeneration) {
         await reader.cancel().catch(() => {});
-        return { audioBase64: '', mimeType: 'audio/wav', engine: 'cancelled' };
+        return { pcmChunks: [], engine: 'cancelled' };
       }
 
       lineBuffer += decoder.decode(value, { stream: true });
@@ -538,6 +543,7 @@ export async function playStreamingTTS(
           type?: string;
           data?: string;
           sampleRate?: number;
+          provider?: string;
           message?: string;
         };
         try {
@@ -546,63 +552,123 @@ export async function playStreamingTTS(
           continue;
         }
         if (evt.type === 'chunk' && evt.data) {
+          if (evt.provider) engine = evt.provider;
           if (firstChunkMs === undefined) {
             firstChunkMs = Math.round(performance.now() - t0);
+            options.onFirstChunk?.(firstChunkMs, engine);
           }
-          schedulePcmChunk(evt.data, evt.sampleRate || 24000);
+          pcmChunks.push(evt.data);
+          const float32 = pcm16Base64ToFloat32(evt.data);
+          player.pushFloat32(float32, evt.sampleRate || 24000);
         } else if (evt.type === 'error') {
           streamError = evt.message || 'Streaming TTS failed';
         }
       }
     }
 
-    if (activeStreamAbort === controller) {
-      activeStreamAbort = null;
+    if (pcmChunks.length === 0) {
+      throw new Error(streamError || 'Streaming TTS returned no audio chunks.');
     }
+
+    return { pcmChunks, engine, firstChunkMs };
+  } finally {
+    activeStreamAborts.delete(controller);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+/**
+ * Streams 24kHz PCM audio chunks from /api/tts/stream through the AudioWorklet ring buffer
+ * with stuck-state watchdog and automatic fallback to unary /api/tts or device English voice.
+ */
+export async function playStreamingTTS(
+  text: string,
+  options: {
+    voiceName?: string;
+    level?: string;
+    speechSpeed?: number;
+    language?: 'english' | 'assamese';
+    provider?: 'gemini' | 'elevenlabs';
+    onPlaybackStart?: (firstChunkMs: number) => void;
+    onEnergy?: (rms: number) => void;
+    allowDeviceFallback?: boolean;
+  } = {}
+): Promise<StreamingTtsResult> {
+  const cleaned = text.trim();
+  if (!cleaned) {
+    return { audioBase64: '', mimeType: 'audio/wav', engine: 'none' };
+  }
+
+  stopActiveAudioPlayback();
+  const gen = playbackGeneration;
+  const t0 = performance.now();
+  const clampedSpeed = Math.min(1.25, Math.max(0.85, options.speechSpeed ?? 1));
+  const language = options.language || 'english';
+
+  try {
+    const player = await getSharedPcmStreamPlayer();
+    if (!player) {
+      throw new Error('AudioContext unavailable for streaming playback.');
+    }
+    if (gen !== playbackGeneration) {
+      return { audioBase64: '', mimeType: 'audio/wav', engine: 'cancelled' };
+    }
+
+    player.clear();
+    player.setRate(clampedSpeed);
+
+    let firstPlayMs: number | undefined;
+    let firstChunkMs: number | undefined;
+    let drainedResolve: (() => void) | null = null;
+    const drainedPromise = new Promise<void>((resolve) => {
+      drainedResolve = resolve;
+    });
+
+    player.setCallbacks({
+      onPlaybackStarted: () => {
+        if (gen !== playbackGeneration) return;
+        firstPlayMs = Math.round(performance.now() - t0);
+        options.onPlaybackStart?.(firstChunkMs ?? firstPlayMs);
+      },
+      onEnergy: (rms) => {
+        if (gen !== playbackGeneration) return;
+        options.onEnergy?.(rms);
+      },
+      onDrained: () => {
+        drainedResolve?.();
+      },
+    });
+
+    const result = await streamSentenceIntoPcmPlayer(cleaned, player, gen, {
+      voiceName: options.voiceName,
+      level: options.level,
+      speechSpeed: clampedSpeed,
+      language,
+      provider: options.provider,
+      onFirstChunk: (ms) => {
+        firstChunkMs = ms;
+      },
+    });
 
     if (gen !== playbackGeneration) {
       return { audioBase64: '', mimeType: 'audio/wav', engine: 'cancelled' };
     }
 
-    if (pcmChunks.length === 0) {
-      throw new Error(streamError || 'Streaming TTS returned no audio chunks.');
-    }
-
-    // Wait for the last scheduled audio chunk to finish playing cleanly
-    const remainingMs = Math.max(0, (nextStartTime - ctx.currentTime) * 1000);
-    if (lastNode && remainingMs > 20) {
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          resolve();
-        };
-        const timer = window.setTimeout(finish, remainingMs + 250);
-        const prevOnEnded = lastNode!.onended;
-        lastNode!.onended = (ev) => {
-          if (typeof prevOnEnded === 'function') prevOnEnded.call(lastNode!, ev);
-          window.clearTimeout(timer);
-          finish();
-        };
-      });
-    }
-
+    player.markStreamEnded();
+    await drainedPromise;
     options.onEnergy?.(0);
 
-    // Build reusable WAV base64 for instant zero-latency Replay button
-    const wavBase64 = pcmBase64ChunksToWavBase64(pcmChunks, 24000);
+    const wavBase64 = pcmBase64ChunksToWavBase64(result.pcmChunks, 24000);
     return {
       audioBase64: wavBase64,
       mimeType: 'audio/wav',
-      engine: 'gemini-3.8-flash-lite-tts-stream',
+      engine: result.engine,
       firstChunkMs,
       firstPlayMs,
     };
   } catch (streamErr) {
-    if (activeStreamAbort === controller) {
-      activeStreamAbort = null;
-    }
     if (gen !== playbackGeneration || (streamErr instanceof DOMException && streamErr.name === 'AbortError')) {
       return { audioBase64: '', mimeType: 'audio/wav', engine: 'cancelled' };
     }
@@ -615,8 +681,7 @@ export async function playStreamingTTS(
         speechSpeed: clampedSpeed,
         language,
         onPlaybackStart: () => {
-          const ms = Math.round(performance.now() - t0);
-          options.onPlaybackStart?.(ms);
+          options.onPlaybackStart?.(Math.round(performance.now() - t0));
         },
       });
       return {
@@ -686,7 +751,7 @@ export async function speakTextWithTTS(
 /**
  * Dedicated Assamese voice playback.
  * 1. Tries Gemini multilingual speech engine with Assamese script (অসমীয়া) when available.
- * 2. If server TTS fails, checks whether browser SpeechSynthesis actually exposes an Assamese (as-IN) voice.
+ * 2. If server TTS fails, checks whether browser SpeechSynthesis exposes an Assamese (as-IN) voice.
  * 3. Never fakes Assamese audio — clearly reports any limitation while keeping Assamese text visible.
  */
 export async function speakAssameseWithFallback(
@@ -701,8 +766,9 @@ export async function speakAssameseWithFallback(
   try {
     const res = await playStreamingTTS(text, {
       voiceName: options.voiceName || 'Zephyr',
-      speechSpeed: options.speechSpeed ?? 0.92,
+      speechSpeed: options.speechSpeed ?? 0.95,
       language: 'assamese',
+      provider: 'gemini',
       allowDeviceFallback: false,
     });
     return {
@@ -711,7 +777,6 @@ export async function speakAssameseWithFallback(
       note: 'Playing Assamese via Gemini multilingual speech engine.',
     };
   } catch (err) {
-    // Try genuine browser SpeechSynthesis Assamese voice if installed on device
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const voices = window.speechSynthesis.getVoices();
       const assameseVoice = voices.find((v) => v.lang.toLowerCase().startsWith('as'));
@@ -721,7 +786,7 @@ export async function speakAssameseWithFallback(
           const utter = new SpeechSynthesisUtterance(text);
           utter.voice = assameseVoice;
           utter.lang = assameseVoice.lang;
-          utter.rate = options.speechSpeed ?? 0.9;
+          utter.rate = options.speechSpeed ?? 0.95;
           utter.onend = () => resolve();
           utter.onerror = () => reject(new Error('Browser Assamese speech failed'));
           window.speechSynthesis.speak(utter);

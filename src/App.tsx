@@ -119,7 +119,7 @@ export default function App() {
   }, []);
 
   // Active speaking room & lesson context
-  const [activeTopic, setActiveTopic] = useState('Daily Life');
+  const [activeTopic, setActiveTopic] = useState('Daily Experiences');
   const [sessionMode, setSessionMode] = useState<SessionMode>('conversation');
   const [interviewRole, setInterviewRole] = useState<string | undefined>(undefined);
   const [challengePrompt, setChallengePrompt] = useState<string | undefined>(undefined);
@@ -212,7 +212,7 @@ export default function App() {
         const loadedProfile = await loadUserProfile(uid, user.displayName);
         if (cancelled) return;
         updateProfileState(loadedProfile);
-        setActiveTopic(loadedProfile.preferredTopic || 'Daily Life');
+        setActiveTopic(loadedProfile.preferredTopic || 'Daily Experiences');
 
         const [loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
           loadSpeakingSessions(uid),
@@ -290,7 +290,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
           <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
-          <span>Opening SpeakUp AI...</span>
+          <span>Opening Linguora AI...</span>
         </div>
       </div>
     );
@@ -430,7 +430,7 @@ export default function App() {
     }
 
     const transcriptPreview = payload.transcript
-      .map((m) => `${m.role === 'ai' ? 'SpeakUp AI' : 'You'}: ${m.text}`)
+      .map((m) => `${m.role === 'ai' ? 'Linguora AI' : 'You'}: ${m.text}`)
       .join('\n')
       .slice(0, 3900);
 
@@ -689,10 +689,10 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <span className="block font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                SpeakUp AI
+                Linguora AI
               </span>
               <span className="block text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
-                {currentLevelMeta.badge} · {(profile.completedLessons || []).length}/{LESSON_CURRICULUM.length} lessons
+                {currentLevelMeta.cefr} · {(profile.completedLessons || []).length}/{LESSON_CURRICULUM.length} lessons
               </span>
             </div>
           </div>
@@ -773,7 +773,7 @@ export default function App() {
             <Mic className="w-3.5 h-3.5" />
           </div>
           <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
-            SpeakUp AI
+            Linguora AI
           </span>
         </button>
 

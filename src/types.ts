@@ -37,18 +37,22 @@ export type AppSection =
 export type VoiceStatus =
   | 'idle'
   | 'connecting'
-  | 'reconnecting'
   | 'listening'
-  | 'understanding'
-  | 'thinking'
+  | 'processing'
+  | 'generating'
   | 'speaking'
+  | 'interrupted'
+  | 'reconnecting'
+  | 'completed'
   | 'error';
 
 export type ConversationEngineMode = 'live' | 'continuous' | 'tap';
 
 export type CoachingMode = 'instant' | 'flow';
 
-export type VoicePlaybackPreference = 'gemini-stream' | 'device-fast';
+export type VoicePlaybackPreference = 'gemini-stream' | 'elevenlabs' | 'device-fast';
+
+export type ProgressiveLanguageStage = 1 | 2 | 3 | 4 | 5;
 
 export interface EnglishCorrection {
   hasMistake: boolean;
@@ -263,6 +267,14 @@ export interface LessonTurnResponse {
 export interface ServerHealthInfo {
   ok: boolean;
   liveSupported: boolean;
+  streamingTtsSupported?: boolean;
+  streamingConverseSupported?: boolean;
+  singlePassAudioSupported?: boolean;
+  ttsProviders?: {
+    gemini: boolean;
+    elevenlabs: boolean;
+  };
+  defaultTtsProvider?: 'gemini' | 'elevenlabs';
   hasApiKey: boolean;
   runtime: 'node' | 'vercel';
   assameseTtsMode: 'gemini-multilingual' | 'browser-fallback';

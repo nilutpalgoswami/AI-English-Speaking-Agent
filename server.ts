@@ -95,6 +95,7 @@ async function createServer() {
           lessonTitle?: string;
           lessonConcept?: string;
           commonMistakes?: string[];
+          recentQuestions?: string[];
           learnerName?: string;
           isReconnect?: boolean;
           previousTurns?: { speaker: 'user' | 'ai'; text: string }[];
@@ -131,6 +132,7 @@ async function createServer() {
             lessonTitle: msg.lessonTitle,
             lessonConcept: msg.lessonConcept,
             commonMistakes: msg.commonMistakes,
+            recentQuestions: msg.recentQuestions,
             learnerName: msg.learnerName,
           });
 
@@ -220,16 +222,18 @@ async function createServer() {
               turnComplete: false,
             });
           } else {
-            // Trigger concise warm spoken greeting immediately
+            // Trigger concise warm spoken greeting suited to the learner's progressive stage
+            const liveGreeting =
+              normLevel === 'level0'
+                ? `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a lively, natural human pace in 1–2 short sentences blending ~60–70% warm Roman-script Anglo-Assamese and ~30–40% simple English (like "Hey ${msg.learnerName || 'friend'}! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim — ...") on "${msg.topic || 'Daily Experiences'}" and ask ONE easy opening question.`
+                : normLevel === 'level1'
+                  ? `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a natural human pace in 1–2 short sentences blending simple English with ~30–40% warm Roman-script Anglo-Assamese on "${msg.topic || 'Daily Experiences'}", and end with ONE friendly question.`
+                  : `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a natural conversational pace in 1–2 lively English sentences on "${msg.topic || 'Daily Experiences'}", and end with ONE fresh, engaging question (avoid cliché "How are you today?").`;
             session.sendClientContent({
               turns: [
                 {
                   role: 'user',
-                  parts: [
-                    {
-                      text: `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly in 1-2 short natural spoken English sentences suited for ${normLevel} on "${msg.topic || 'Daily Life'}", and end with one easy question so they can speak immediately.`,
-                    },
-                  ],
+                  parts: [{ text: liveGreeting }],
                 },
               ],
               turnComplete: true,
@@ -317,11 +321,11 @@ async function createServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`SpeakUp AI server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Linguora AI server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 createServer().catch((err) => {
-  console.error('Failed to start SpeakUp AI server:', err);
+  console.error('Failed to start Linguora AI server:', err);
   process.exit(1);
 });
