@@ -366,7 +366,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const mode = validateString(req.body?.mode, 32) || 'conversation';
       const assameseHelp = req.body?.assameseHelp !== false;
       const interviewRole = validateString(req.body?.interviewRole, 80) || undefined;
-      const challengePrompt = validateString(req.body?.challengePrompt, 400) || undefined;
+      const challengePrompt = validateString(req.body?.challengePrompt, 1200) || undefined;
       const lessonTitle = validateString(req.body?.lessonTitle, 100) || undefined;
       const lessonConcept = validateString(req.body?.lessonConcept, 400) || undefined;
       const learnerName = validateString(req.body?.learnerName, 40) || undefined;
