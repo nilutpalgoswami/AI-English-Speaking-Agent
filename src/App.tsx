@@ -498,12 +498,20 @@ export default function App() {
         (message) => message.role === 'user' && message.correction?.hasMistake
       );
       if (newCorrections.length > 0) {
-        const savedMistakes = await Promise.all(
+        const mistakeResults = await Promise.allSettled(
           newCorrections.map((message) =>
             saveMistakeRecord(uid, message.correction!, message.text, payload.level)
           )
         );
-        setMistakeVault((previous) => [...savedMistakes.reverse(), ...previous].slice(0, 100));
+        const savedMistakes = mistakeResults
+          .filter((item): item is PromiseFulfilledResult<MistakeVaultItem> => item.status === 'fulfilled')
+          .map((item) => item.value);
+        if (savedMistakes.length > 0) {
+          setMistakeVault((previous) => [...savedMistakes.reverse(), ...previous].slice(0, 100));
+        }
+        if (savedMistakes.length !== newCorrections.length) {
+          showToast('The speaking session was saved, but one or more corrections could not be added to your Mistake Vault.', 'error');
+        }
       }
 
       const minutes = Math.max(1, Math.round(payload.durationSeconds / 60));
