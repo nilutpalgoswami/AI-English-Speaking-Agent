@@ -26,7 +26,7 @@ app.use((req, _res, next) => {
     const forwardedPath = parsedUrl.searchParams.get('path');
 
     if (forwardedPath) {
-      const safePath = forwardedPath.replace(/^\\/+/, '');
+      const safePath = forwardedPath.replace(/^\/+/, '');
       if (safePath && !safePath.split('/').includes('..')) {
         parsedUrl.searchParams.delete('path');
         const remainingQuery = parsedUrl.searchParams.toString();
