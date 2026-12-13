@@ -178,6 +178,21 @@ export async function generateTextContent(
 }
 
 /**
+ * Fast-path generation for live speaking turns. Uses the dedicated Flash-Lite
+ * model directly instead of trying a heavier model first and waiting for it.
+ */
+export async function generateFastTextContent(
+  params: Omit<GenerateContentParameters, 'model'>
+): Promise<GenerateContentResponse> {
+  const ai = getAi();
+  return ai.models.generateContent({
+    ...params,
+    model: GEMINI_MODELS.textFallback,
+    config: adaptConfigForLiteModel(params.config),
+  });
+}
+
+/**
  * Strictly parses a JSON payload returned by Gemini.
  * Throws a GeminiServiceError instead of silently returning fake data.
  */
