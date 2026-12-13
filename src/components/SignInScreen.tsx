@@ -40,7 +40,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
             <Mic className="w-4.5 h-4.5" />
           </div>
           <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-            SpeakUp AI
+            Linguora AI
           </span>
         </div>
 
