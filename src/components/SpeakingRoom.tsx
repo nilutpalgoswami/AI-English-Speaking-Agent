@@ -54,6 +54,7 @@ import { AudioWaveform } from './AudioWaveform';
 interface SpeakingRoomProps {
   profile: UserProfile;
   learnerFirstName: string;
+  mistakeMemory: string[];
   topic: string;
   sessionMode: SessionMode;
   interviewRole?: string;
@@ -99,6 +100,7 @@ function getTimeOfDayGreeting(): string {
 export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   profile,
   learnerFirstName,
+  mistakeMemory,
   topic,
   sessionMode,
   interviewRole,
@@ -660,6 +662,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             lessonTitle: activeLesson?.title,
             lessonConcept: activeLesson?.conceptSummary,
             commonMistakes: profile.commonMistakes || [],
+            mistakeMemory: mistakeMemory.slice(0, 5),
             learnerName: learnerFirstName,
             correctionMode,
             isGreeting,
@@ -751,6 +754,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       activeLesson?.title,
       activeLesson?.conceptSummary,
       learnerFirstName,
+      mistakeMemory,
       correctionMode,
       onRecordMistake,
     ]
