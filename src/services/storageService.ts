@@ -16,7 +16,12 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  AssessmentHistoryItem,
+  CEFRLevel,
   DailyProgressRecord,
+  EnglishCorrection,
+  LevelAssessmentResult,
+  MistakeVaultItem,
   LearningLevel,
   normalizeLevel,
   SessionMode,
@@ -771,5 +776,208 @@ export async function loadDailyLogs(uid: string): Promise<DailyProgressRecord[]>
       .reverse();
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+
+// ---------- Personal Mistake Vault ----------
+export async function loadMistakeVault(uid: string): Promise<MistakeVaultItem[]> {
+  const path = `users/${uid}/mistakes`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.LIST, path);
+  try {
+    const q = query(
+      collection(db, 'users', verifiedUid, 'mistakes'),
+      where('userId', '==', verifiedUid),
+      orderBy('createdAt', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((entry) => {
+      const data = entry.data();
+      return {
+        id: entry.id,
+        userId: verifiedUid,
+        original: String(data.original || ''),
+        corrected: String(data.corrected || ''),
+        naturalAlternative: String(data.naturalAlternative || data.corrected || ''),
+        explanation: String(data.explanation || ''),
+        category: String(data.category || 'General'),
+        coachDimension: String(data.coachDimension || 'Grammar'),
+        level: normalizeLevel(String(data.level || 'level0')),
+        assameseTip: String(data.assameseTip || ''),
+        assameseScript: String(data.assameseScript || ''),
+        reviewCount: toSafeInt(data.reviewCount, 0, 100000),
+        createdAtMs: toMs(data.createdAt),
+        lastReviewedAtMs: data.lastReviewedAt ? toMs(data.lastReviewedAt) : undefined,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveMistakeRecord(
+  uid: string,
+  correction: EnglishCorrection,
+  originalText: string,
+  level: LearningLevel
+): Promise<MistakeVaultItem> {
+  const id = makeDocId('mistake');
+  const path = `users/${uid}/mistakes/${id}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.CREATE, path);
+  const item: MistakeVaultItem = {
+    id,
+    userId: verifiedUid,
+    original: (correction.original || originalText).trim().slice(0, 500),
+    corrected: (correction.corrected || '').trim().slice(0, 500),
+    naturalAlternative: (correction.naturalAlternative || correction.corrected || '').trim().slice(0, 500),
+    explanation: (correction.explanation || '').trim().slice(0, 500),
+    category: (correction.mistakeCategory || 'General').trim().slice(0, 60),
+    coachDimension: (correction.coachDimension || 'Grammar').trim().slice(0, 40),
+    level: normalizeLevel(level),
+    assameseTip: (correction.assameseTip || '').trim().slice(0, 300),
+    assameseScript: (correction.assameseScript || '').trim().slice(0, 300),
+    reviewCount: 0,
+    createdAtMs: Date.now(),
+  };
+
+  if (!item.original || !item.corrected) {
+    throw new Error('The correction did not contain enough detail to save to your Mistake Vault.');
+  }
+
+  try {
+    await ensureUserProfileDoc(verifiedUid);
+    await setDoc(doc(db, 'users', verifiedUid, 'mistakes', id), {
+      userId: verifiedUid,
+      original: item.original,
+      corrected: item.corrected,
+      naturalAlternative: item.naturalAlternative,
+      explanation: item.explanation,
+      category: item.category,
+      coachDimension: item.coachDimension,
+      level: item.level,
+      assameseTip: item.assameseTip,
+      assameseScript: item.assameseScript,
+      reviewCount: 0,
+      createdAt: serverTimestamp(),
+      lastReviewedAt: null,
+      updatedAt: serverTimestamp(),
+    });
+    return item;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function markMistakeReviewed(
+  uid: string,
+  item: MistakeVaultItem
+): Promise<MistakeVaultItem> {
+  const path = `users/${uid}/mistakes/${item.id}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
+  const nextCount = toSafeInt(item.reviewCount + 1, 0, 100000);
+  try {
+    await updateDoc(doc(db, 'users', verifiedUid, 'mistakes', item.id), {
+      reviewCount: nextCount,
+      lastReviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { ...item, reviewCount: nextCount, lastReviewedAtMs: Date.now() };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMistakeRecord(uid: string, mistakeId: string): Promise<void> {
+  const path = `users/${uid}/mistakes/${mistakeId}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.DELETE, path);
+  try {
+    await deleteDoc(doc(db, 'users', verifiedUid, 'mistakes', mistakeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------- CEFR Assessment History ----------
+export async function loadAssessmentHistory(uid: string): Promise<AssessmentHistoryItem[]> {
+  const path = `users/${uid}/assessments`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.LIST, path);
+  try {
+    const q = query(
+      collection(db, 'users', verifiedUid, 'assessments'),
+      where('userId', '==', verifiedUid),
+      orderBy('createdAt', 'desc'),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((entry) => {
+      const data = entry.data();
+      const scores = data.scores && typeof data.scores === 'object' ? data.scores : {};
+      return {
+        id: entry.id,
+        userId: verifiedUid,
+        cefrLevel: (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(data.cefrLevel) ? data.cefrLevel : 'A1') as CEFRLevel,
+        legacyLevel: normalizeLevel(String(data.legacyLevel || 'level0')),
+        scores: {
+          fluency: toSafeInt(scores.fluency, 0, 100),
+          grammar: toSafeInt(scores.grammar, 0, 100),
+          pronunciation: toSafeInt(scores.pronunciation, 0, 100),
+          vocabulary: toSafeInt(scores.vocabulary, 0, 100),
+        },
+        confidenceSummary: String(data.confidenceSummary || ''),
+        strengths: sanitizeStringArray(data.strengths, 5, 180),
+        focusAreas: sanitizeStringArray(data.focusAreas, 5, 180),
+        blockers: sanitizeStringArray(data.blockers, 3, 180),
+        createdAtMs: toMs(data.createdAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveAssessmentRecord(
+  uid: string,
+  result: LevelAssessmentResult
+): Promise<AssessmentHistoryItem> {
+  if (!result.cefrLevel || !result.scores) {
+    throw new Error('A complete CEFR scorecard is required before it can be saved.');
+  }
+  const id = makeDocId('assessment');
+  const path = `users/${uid}/assessments/${id}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.CREATE, path);
+  const item: AssessmentHistoryItem = {
+    id,
+    userId: verifiedUid,
+    cefrLevel: result.cefrLevel,
+    legacyLevel: normalizeLevel(result.recommendedLevel),
+    scores: {
+      fluency: toSafeInt(result.scores.fluency, 0, 100),
+      grammar: toSafeInt(result.scores.grammar, 0, 100),
+      pronunciation: toSafeInt(result.scores.pronunciation, 0, 100),
+      vocabulary: toSafeInt(result.scores.vocabulary, 0, 100),
+    },
+    confidenceSummary: result.confidenceSummary.slice(0, 500),
+    strengths: sanitizeStringArray(result.strengths, 5, 180),
+    focusAreas: sanitizeStringArray(result.focusAreas, 5, 180),
+    blockers: sanitizeStringArray(result.blockers || [], 3, 180),
+    createdAtMs: Date.now(),
+  };
+  try {
+    await ensureUserProfileDoc(verifiedUid);
+    await setDoc(doc(db, 'users', verifiedUid, 'assessments', id), {
+      userId: verifiedUid,
+      cefrLevel: item.cefrLevel,
+      legacyLevel: item.legacyLevel,
+      scores: item.scores,
+      confidenceSummary: item.confidenceSummary,
+      strengths: item.strengths,
+      focusAreas: item.focusAreas,
+      blockers: item.blockers,
+      createdAt: serverTimestamp(),
+    });
+    return item;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }

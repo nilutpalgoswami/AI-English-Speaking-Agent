@@ -5,6 +5,7 @@ import {
   GEMINI_MODELS,
   GeminiServiceError,
   generateTextContent,
+  generateFastTextContent,
   getAi,
   getLiveAi,
   getMissingApiKeyMessage,
@@ -66,34 +67,34 @@ export function getLevelPedagogy(level: string): string {
   const norm = normalizeServerLevel(level);
   switch (norm) {
     case 'level0':
-      return `LEVEL 0: ABSOLUTE BEGINNER (ZERO PRIOR GRAMMAR ASSUMED)
+      return `CEFR A1: BEGINNER (ZERO PRIOR GRAMMAR ASSUMED)
 - NEVER assume the learner knows grammar terminology (noun, verb, auxiliary, tense).
 - Focus on basic words, warm greetings, pronouns (I/you/he/she/we/they), is/am/are, 3-5 word sentences, and simple daily expressions.
 - Speak slowly, gently, and clearly.
 - ALWAYS explain difficult ideas in simple, friendly Assamese (both Assamese Unicode script অসমীয়া and Romanized Assamese).
 - Celebrate every effort and invite them to repeat one short, clear English sentence.`;
     case 'level1':
-      return `LEVEL 1: BEGINNER
+      return `CEFR A2: ELEMENTARY
 - Focus on nouns, action verbs, articles (a/an/the), singular/plural, present simple, basic questions, and everyday conversation.
 - Use short, clean sentences (6 to 10 words).
 - Explain new rules in simple Assamese alongside clear English examples.
 - Reinforce one rule gently at a time and ask easy daily-life questions.`;
     case 'level2':
-      return `LEVEL 2: ELEMENTARY
+      return `CEFR B1: INTERMEDIATE
 - Focus on past tense, future tense, continuous tense, prepositions (in/on/at/to), auxiliary verbs (do/does/did), negative sentences, and question formation.
 - Speak mostly in clear everyday English; include brief Assamese support whenever clarifying a grammar rule or Assamese phrase.
 - Encourage 2-3 sentence spoken answers.`;
     case 'level3':
-      return `LEVEL 3: INTERMEDIATE
+      return `CEFR B2: UPPER INTERMEDIATE
 - Focus on perfect tenses, modals (can/could/should/would), complex sentences, conjunctions, storytelling, everyday conversations, and listening comprehension.
 - Hold engaging, mostly English conversations; add brief Assamese only when clarifying an idiom or tricky phrasing.
 - Prioritize natural conversational flow first, then targeted accuracy upgrades.`;
     case 'level4':
-      return `LEVEL 4: UPPER INTERMEDIATE
+      return `CEFR C1: ADVANCED
 - Focus on natural idiomatic expressions, richer vocabulary, longer connected conversations, opinion sharing, structured discussions, and describing experiences vividly.
 - Respond in natural, fluent English. Suggest smoother collocations and varied vocabulary without breaking conversational rhythm.`;
     case 'level5':
-      return `LEVEL 5: ADVANCED
+      return `CEFR C2: PROFICIENT
 - Focus on fluent communication, professional English, job interviews, public speaking, presentations, persuasive debates, and complex nuanced discussions.
 - Respond in polished, articulate, executive-ready English. Offer subtle upgrades in tone, conciseness, nuance, and rhetorical impact.`;
   }
@@ -110,7 +111,9 @@ export function buildTutorSystemInstruction(params: {
   lessonTitle?: string;
   lessonConcept?: string;
   commonMistakes?: string[];
+  mistakeMemory?: string[];
   learnerName?: string;
+  correctionMode?: 'flow' | 'coach';
 }): string {
   const normLevel = normalizeServerLevel(params.level);
   const {
@@ -123,7 +126,9 @@ export function buildTutorSystemInstruction(params: {
     lessonTitle,
     lessonConcept,
     commonMistakes = [],
+    mistakeMemory = [],
     learnerName,
+    correctionMode = 'flow',
   } = params;
 
   const speedInstruction =
@@ -139,6 +144,12 @@ export function buildTutorSystemInstruction(params: {
       : '';
 
   const nameBlock = learnerName ? `Learner's first name: ${learnerName}. Use it warmly on occasion.` : '';
+  const mistakeMemoryBlock = mistakeMemory.length > 0
+    ? `RECENT PERSONAL PRACTICE MEMORY — These are real examples the learner has chosen to save. Gently create natural opportunities to practise the improved forms, without announcing that you are targeting a weakness: ${mistakeMemory.slice(0, 5).join(' | ')}. Do not repeat a correction they have already mastered unless it fits naturally.`
+    : '';
+  const correctionModeGuidance = correctionMode === 'coach'
+    ? `CORRECTION MODE: INSTANT COACH. When a meaningful error occurs, give one brief supportive correction, model one improved sentence, invite the learner to repeat it aloud, then continue with one natural question. Never stack multiple corrections.`
+    : `CORRECTION MODE: FLOW. Do not interrupt or explicitly correct the learner during the conversation. Keep the spoken reply natural and focused on meaning. Return any detected corrections only in the structured correction field for the private end-of-session review; never read the correction aloud in this mode.`;
 
   const modeGuidance =
     mode === 'lesson'
@@ -155,13 +166,15 @@ export function buildTutorSystemInstruction(params: {
 - Current topic: "${topic}".
 - Keep the spoken conversation warm, curious, natural, and continuous. Maintain context across turns and avoid repetitive generic questions.`;
 
-  return `You are SpeakUp AI, an expert, patient, encouraging voice-only English speaking coach designed especially for Assamese speakers progressing from Level 0 (Absolute Beginner) to Level 5 (Advanced).
+  return `You are Linguora AI, an expert, patient, encouraging voice-only English speaking coach designed especially for Assamese speakers progressing through CEFR A1 (Beginner) to C2 (Proficient).
 
 ${getLevelPedagogy(normLevel)}
 
 ${modeGuidance}
+${correctionModeGuidance}
 ${nameBlock}
 ${memoryBlock}
+${mistakeMemoryBlock}
 
 VOICE COACHING PACE:
 - ${speedInstruction}
@@ -190,12 +203,10 @@ ASSAMESE & MULTILINGUAL INTELLIGENCE (CRITICAL):
   }
 
 INTELLIGENT CORRECTION FLOW:
-- When an important mistake occurs (for example, "Yesterday I go school"):
-  1. Acknowledge kindly ("Good try!" / "Well done!").
-  2. Model the natural English sentence ("Yesterday, I went to school.").
-  3. Briefly explain why in 1 simple sentence (+ Assamese for beginners).
-  4. When helpful, invite them to repeat the corrected sentence once, then ask ONE engaging follow-up question.
-- Keep spoken replies concise (2 to 4 natural sentences, ~30–65 words) and ALWAYS end with ONE natural, context-aware follow-up question.
+- FLOW MODE: keep the spoken reply focused on the learner's meaning; do not say "you made a mistake", do not recite corrections, and do not ask for repetition. Return detected corrections only in the structured correction object for review after the session.
+- INSTANT COACH MODE: correct at most ONE high-value error in one concise, kind sentence, give the improved version, invite one spoken repetition, and then continue with one relevant question.
+- In both modes, never shame the learner or interrupt a thought mid-sentence. Avoid correcting acceptable regional English variations when the meaning is clear.
+- Keep spoken replies to 2–3 short natural sentences (about 15–40 words) and ALWAYS finish with ONE engaging question that encourages the learner to speak. Aim for the learner to do at least 70% of the talking.
 - Never use markdown bullets, asterisks, or emojis in spoken text.`;
 }
 
@@ -280,20 +291,23 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
     const keyConfigured = hasValidApiKey();
     res.json({
       ok: true,
-      liveSupported: runtime === 'node' && keyConfigured,
+      liveSupported: keyConfigured,
       hasApiKey: keyConfigured,
       runtime,
       assameseTtsMode: keyConfigured ? 'gemini-multilingual' : 'browser-fallback',
       endpoints: [
         '/api/health',
+        '/api/ws',
         '/api/transcribe',
         '/api/converse',
+        '/api/voice-turn',
         '/api/lesson/turn',
         '/api/analyze-turn',
         '/api/tts',
         '/api/assess-level',
         '/api/practice/grammar',
         '/api/practice/pronunciation',
+        '/api/practice/shadowing',
         '/api/practice/vocabulary',
         '/api/practice/challenge',
         '/api/practice/topic',
@@ -356,15 +370,23 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const mode = validateString(req.body?.mode, 32) || 'conversation';
       const assameseHelp = req.body?.assameseHelp !== false;
       const interviewRole = validateString(req.body?.interviewRole, 80) || undefined;
-      const challengePrompt = validateString(req.body?.challengePrompt, 400) || undefined;
+      const challengePrompt = validateString(req.body?.challengePrompt, 1200) || undefined;
       const lessonTitle = validateString(req.body?.lessonTitle, 100) || undefined;
       const lessonConcept = validateString(req.body?.lessonConcept, 400) || undefined;
       const learnerName = validateString(req.body?.learnerName, 40) || undefined;
       const commonMistakes = Array.isArray(req.body?.commonMistakes)
         ? req.body.commonMistakes.filter((x: unknown): x is string => typeof x === 'string').slice(0, 6)
         : [];
+      const mistakeMemory = Array.isArray(req.body?.mistakeMemory)
+        ? req.body.mistakeMemory
+            .filter((x: unknown): x is string => typeof x === 'string')
+            .map((x: string) => x.trim().slice(0, 320))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
       const speechSpeed = Math.min(1.3, Math.max(0.75, Number(req.body?.speechSpeed) || 1));
       const isGreeting = Boolean(req.body?.isGreeting);
+      const correctionMode = req.body?.correctionMode === 'coach' ? 'coach' : 'flow';
 
       if (!isGreeting && !userMessage) {
         res.status(400).json({ error: 'Please speak into your microphone first.', code: 'EMPTY_INPUT' });
@@ -382,7 +404,9 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         lessonTitle,
         lessonConcept,
         commonMistakes,
+        mistakeMemory,
         learnerName,
+        correctionMode,
       });
 
       const conversationHistory = rawHistory
@@ -398,14 +422,14 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const promptText = isGreeting
         ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in natural spoken English suited to ${level} on "${topic}" and ask ONE friendly opening question. For level0 or level1, also include a welcoming 1-sentence Assamese translation in assameseHelper and assameseScript. Set correction.hasMistake to false.`
         : `Learner spoke: "${userMessage}"
-Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond aloud as their patient personal English speaking coach following all rules, analyzing grammar/vocabulary/fluency/communication naturally, and ending with ONE engaging follow-up question. Return structured JSON.`;
+Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond aloud as their patient personal English speaking coach following all rules, analyzing grammar/vocabulary/fluency/communication naturally, and ending with ONE engaging follow-up question. Active correction mode: ${correctionMode}. Prior saved weak-area examples may be gently reinforced: ${mistakeMemory.join(' | ')}. In Flow mode keep corrections out of spokenReply; in Coach mode give only one concise correction and invite a repeat when useful. Return structured JSON.`;
 
       conversationHistory.push({
         role: 'user',
         parts: [{ text: promptText }],
       });
 
-      const response = await generateTextContent({
+      const response = await generateFastTextContent({
         contents: conversationHistory,
         config: {
           systemInstruction,
@@ -506,6 +530,183 @@ Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effor
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err, 'Failed to generate AI speaking response. Please try again.');
+    }
+  });
+
+  // 2b. Single-request voice turn: audio understanding + coaching response in one fast model call.
+  // This is the low-latency fallback when a persistent Live WebSocket cannot be opened.
+  router.post('/voice-turn', rateLimitMiddleware(45, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const audioBase64 = validateString(req.body?.audioBase64, 12_000_000);
+      const mimeType = validateString(req.body?.mimeType, 64) || 'audio/webm';
+      const level = normalizeServerLevel(req.body?.level);
+      const topic = validateString(req.body?.topic, 80) || 'Daily Life';
+      const mode = validateString(req.body?.mode, 32) || 'conversation';
+      const assameseHelp = req.body?.assameseHelp !== false;
+      const interviewRole = validateString(req.body?.interviewRole, 80) || undefined;
+      const challengePrompt = validateString(req.body?.challengePrompt, 1200) || undefined;
+      const lessonTitle = validateString(req.body?.lessonTitle, 100) || undefined;
+      const lessonConcept = validateString(req.body?.lessonConcept, 400) || undefined;
+      const learnerName = validateString(req.body?.learnerName, 40) || undefined;
+      const speechSpeed = Math.min(1.3, Math.max(0.75, Number(req.body?.speechSpeed) || 1));
+      const commonMistakes = Array.isArray(req.body?.commonMistakes)
+        ? req.body.commonMistakes.filter((item: unknown): item is string => typeof item === 'string').slice(0, 6)
+        : [];
+      const mistakeMemory = Array.isArray(req.body?.mistakeMemory)
+        ? req.body.mistakeMemory
+            .filter((item: unknown): item is string => typeof item === 'string')
+            .map((item: string) => item.trim().slice(0, 240))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
+      const correctionMode = req.body?.correctionMode === 'coach' ? 'coach' : 'flow';
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+
+      if (!audioBase64) {
+        res.status(400).json({ error: 'No voice recording was received. Please speak and try again.', code: 'BAD_REQUEST' });
+        return;
+      }
+
+      const historyText = rawHistory
+        .slice(-8)
+        .filter((entry: unknown) => Boolean(entry && typeof entry === 'object' && typeof (entry as { text?: unknown }).text === 'string'))
+        .map((entry: { role?: string; text: string }) => `${entry.role === 'ai' ? 'Coach' : 'Learner'}: ${entry.text.slice(0, 500)}`)
+        .join('\n');
+
+      const systemInstruction = buildTutorSystemInstruction({
+        level,
+        topic,
+        mode,
+        assameseHelp,
+        interviewRole,
+        challengePrompt,
+        speechSpeed,
+        lessonTitle,
+        lessonConcept,
+        commonMistakes,
+        mistakeMemory,
+        learnerName,
+        correctionMode,
+      });
+
+      const prompt = `Listen to the attached learner audio. This request must complete the entire turn in one response:
+1. Transcribe exactly what the learner said as heard, preserving grammar errors and language mixing. They may speak English, Assamese, Romanized Assamese, Anglo-Assamese, or Hindi. Do not invent words if unclear.
+2. Reply as Linguora AI, following the system instruction and the conversation history. Keep spokenReply to 2–3 concise natural sentences and end with one relevant question. Use the learner's actual meaning, not a guessed one.
+3. In Flow mode, keep the spoken reply natural and put corrections only in the structured correction object. In Instant Coach mode, include at most one gentle correction and invite a repeat.
+4. Return concise Assamese helper text only when useful, and a vocabulary suggestion only when there is a genuinely useful phrase.
+Conversation so far:
+${historyText || '(This is the first spoken turn.)'}
+Return the transcript and coaching response together as strict JSON.`;
+
+      const response = await generateFastTextContent({
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data: audioBase64 } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          maxOutputTokens: 520,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              heardTranscript: { type: Type.STRING },
+              spokenReply: { type: Type.STRING },
+              assameseHelper: { type: Type.STRING },
+              assameseScript: { type: Type.STRING },
+              correction: {
+                type: Type.OBJECT,
+                properties: {
+                  hasMistake: { type: Type.BOOLEAN },
+                  detectedLanguage: { type: Type.STRING },
+                  original: { type: Type.STRING },
+                  corrected: { type: Type.STRING },
+                  naturalAlternative: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  assameseTip: { type: Type.STRING },
+                  assameseScript: { type: Type.STRING },
+                  mistakeCategory: { type: Type.STRING },
+                  coachDimension: { type: Type.STRING },
+                  shouldRepeat: { type: Type.BOOLEAN },
+                },
+                required: ['hasMistake', 'detectedLanguage', 'original', 'corrected', 'naturalAlternative', 'explanation', 'shouldRepeat'],
+              },
+              suggestedVocab: {
+                type: Type.OBJECT,
+                properties: {
+                  include: { type: Type.BOOLEAN },
+                  word: { type: Type.STRING },
+                  phonetic: { type: Type.STRING },
+                  meaning: { type: Type.STRING },
+                  assameseMeaning: { type: Type.STRING },
+                  example: { type: Type.STRING },
+                },
+                required: ['include', 'word', 'phonetic', 'meaning', 'assameseMeaning', 'example'],
+              },
+            },
+            required: ['heardTranscript', 'spokenReply', 'assameseHelper', 'assameseScript', 'correction', 'suggestedVocab'],
+          },
+        },
+      });
+
+      const parsed = parseStrictModelJson<{
+        heardTranscript?: string;
+        spokenReply?: string;
+        assameseHelper?: string;
+        assameseScript?: string;
+        correction?: {
+          hasMistake?: boolean;
+          detectedLanguage?: string;
+          original?: string;
+          corrected?: string;
+          naturalAlternative?: string;
+          explanation?: string;
+          assameseTip?: string;
+          assameseScript?: string;
+          mistakeCategory?: string;
+          coachDimension?: string;
+          shouldRepeat?: boolean;
+        };
+        suggestedVocab?: {
+          include?: boolean;
+          word?: string;
+          phonetic?: string;
+          meaning?: string;
+          assameseMeaning?: string;
+          example?: string;
+        };
+      }>(response.text, 'fast voice conversation');
+
+      if (
+        typeof parsed.heardTranscript !== 'string' ||
+        !parsed.spokenReply?.trim() ||
+        !parsed.correction ||
+        typeof parsed.correction.hasMistake !== 'boolean' ||
+        !parsed.suggestedVocab ||
+        typeof parsed.suggestedVocab.include !== 'boolean'
+      ) {
+        throw new GeminiServiceError('The voice coach returned an incomplete turn. Please try speaking again.', 502, 'INVALID_AI_RESPONSE');
+      }
+
+      if (!assameseHelp) {
+        parsed.assameseHelper = '';
+        parsed.assameseScript = '';
+      }
+
+      res.json({
+        heardTranscript: parsed.heardTranscript.trim().slice(0, 2000),
+        spokenReply: parsed.spokenReply.trim().slice(0, 700),
+        assameseHelper: (parsed.assameseHelper || '').trim().slice(0, 500),
+        assameseScript: (parsed.assameseScript || '').trim().slice(0, 500),
+        correction: parsed.correction,
+        suggestedVocab: parsed.suggestedVocab,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not process your spoken turn. Please try again.', runtime);
     }
   });
 
@@ -792,48 +993,80 @@ If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an 
   router.post('/assess-level', rateLimitMiddleware(20, 60_000), async (req, res) => {
     if (!ensureApiKey(res, runtime)) return;
     try {
+      const rawStages = Array.isArray(req.body?.stages) ? req.body.stages.slice(0, 4) : [];
       const sampleText = validateString(req.body?.sampleText, 2000);
-      const audioBase64 = validateString(req.body?.audioBase64, 12_000_000);
+      const legacyAudio = validateString(req.body?.audioBase64, 12_000_000);
       const mimeType = validateString(req.body?.mimeType, 64) || 'audio/webm';
 
-      if (!audioBase64 && !sampleText) {
-        res.status(400).json({ error: 'Please record a short voice sample first.', code: 'BAD_REQUEST' });
+      const stageParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      const stageNames = ['Warm-up & fluency', 'Read-aloud & pronunciation', 'Listening & quick reply', 'Opinion & scenario'];
+      const validStages = rawStages.filter((stage: unknown) =>
+        Boolean(stage && typeof stage === 'object' &&
+          typeof (stage as { audioBase64?: unknown }).audioBase64 === 'string' &&
+          (stage as { audioBase64: string }).audioBase64.length > 0)
+      );
+
+      if (validStages.length > 0 && validStages.length !== 4) {
+        res.status(400).json({ error: 'Please complete all four speaking stages before submitting your assessment.', code: 'INCOMPLETE_ASSESSMENT' });
+        return;
+      }
+      if (validStages.length === 4) {
+        validStages.forEach((stage: any, index: number) => {
+          const audio = validateString(stage.audioBase64, 2_800_000);
+          const type = validateString(stage.mimeType, 64) || 'audio/webm';
+          if (audio) {
+            stageParts.push({ text: `STAGE ${index + 1}: ${stageNames[index]}. Prompt: ${validateString(stage.prompt, 500)}. Evaluate only what this recording demonstrates.` });
+            stageParts.push({ inlineData: { mimeType: type, data: audio } });
+          }
+        });
+      } else if (legacyAudio) {
+        stageParts.push({ inlineData: { mimeType, data: legacyAudio } });
+      } else if (!sampleText) {
+        res.status(400).json({ error: 'Complete the spoken assessment or provide a voice sample first.', code: 'BAD_REQUEST' });
         return;
       }
 
-      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-      if (audioBase64) {
-        parts.push({ inlineData: { mimeType, data: audioBase64 } });
-      }
-      parts.push({
-        text: `Evaluate this learner's spoken English sample${sampleText ? `: "${sampleText}"` : ' directly from the recorded audio'}.
-Remember: they may speak pure Assamese ("Moi English najanu"), Anglo-Assamese, Hindi, or English.
-Recommend the best starting level from:
-- "level0" (Absolute Beginner: knows almost no grammar / mostly Assamese, needs greetings, pronouns, is/am/are)
-- "level1" (Beginner: knows simple words, needs nouns, verbs, articles, present simple, basic questions)
-- "level2" (Elementary: simple sentences, needs past/future/continuous tenses, prepositions, auxiliaries, negatives)
-- "level3" (Intermediate: everyday chats, needs perfect tenses, modals, complex sentences, storytelling)
-- "level4" (Upper Intermediate: natural expressions, richer vocabulary, opinion sharing, longer discussions)
-- "level5" (Advanced: fluent professional English, interviews, presentations, debates, public speaking)
-Be warm, honest, and encouraging. Include heardTranscript if audio was provided. Return JSON.`,
+      stageParts.push({
+        text: `Assess the learner's spoken English. They may speak English, Assamese, Romanized Assamese, Anglo-Assamese, or Hindi. Do not penalize them for using Assamese in the warm-up; judge their ability to communicate and their current English level from all evidence.
+
+For four-stage recordings, evaluate all four in order:
+1. Warm-up: fluency, hesitation, sentence flow, and ability to communicate.
+2. Read-aloud: pronunciation clarity, intelligibility, rhythm, and pacing. Do not claim phoneme-level certainty if audio quality is insufficient.
+3. Listening and quick reply: comprehension and relevant response.
+4. Opinion/scenario: grammar accuracy, vocabulary range, organization, and sustained speaking.
+
+Map the result to CEFR:
+level0=A1 (beginner), level1=A2 (elementary), level2=B1 (intermediate), level3=B2 (upper-intermediate), level4=C1 (advanced), level5=C2 (proficient).
+Choose the highest level consistently demonstrated, not the level the learner hopes to reach. If evidence is limited, say so and choose a conservative starting level.
+
+Return honest scores 0-100 for fluency, grammar, pronunciation, vocabulary; an overall confidence summary; strengths; focusAreas; exactly up to three specific recurring blockers; a short heardTranscript; and an optional natural sentence correction. Pronunciation scores must reflect audible intelligibility, not accent imitation. Return strict JSON.`,
       });
 
       const response = await generateTextContent({
-        contents: { parts },
+        contents: { parts: stageParts },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              recommendedLevel: {
-                type: Type.STRING,
-                enum: ['level0', 'level1', 'level2', 'level3', 'level4', 'level5'],
-              },
+              recommendedLevel: { type: Type.STRING, enum: ['level0', 'level1', 'level2', 'level3', 'level4', 'level5'] },
+              cefrLevel: { type: Type.STRING, enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] },
               heardTranscript: { type: Type.STRING },
               confidenceSummary: { type: Type.STRING },
               strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
               focusAreas: { type: Type.ARRAY, items: { type: Type.STRING } },
+              blockers: { type: Type.ARRAY, items: { type: Type.STRING } },
+              scores: {
+                type: Type.OBJECT,
+                properties: {
+                  fluency: { type: Type.INTEGER },
+                  grammar: { type: Type.INTEGER },
+                  pronunciation: { type: Type.INTEGER },
+                  vocabulary: { type: Type.INTEGER },
+                },
+                required: ['fluency', 'grammar', 'pronunciation', 'vocabulary'],
+              },
               sampleCorrection: {
                 type: Type.OBJECT,
                 properties: {
@@ -844,23 +1077,43 @@ Be warm, honest, and encouraging. Include heardTranscript if audio was provided.
                 required: ['original', 'improved', 'why'],
               },
             },
-            required: ['recommendedLevel', 'confidenceSummary', 'strengths', 'focusAreas'],
+            required: ['recommendedLevel', 'cefrLevel', 'confidenceSummary', 'strengths', 'focusAreas', 'blockers', 'scores'],
           },
         },
       });
 
-      const parsed = safeParseModelJson(response.text, {
-        recommendedLevel: 'level0' as ServerLearningLevel,
-        confidenceSummary: 'You are in the right place to build strong spoken English step by step.',
-        strengths: ['Willingness to speak aloud and practice'],
-        focusAreas: ['Simple greetings and everyday sentences'],
-      });
-      if (!ALLOWED_LEVELS.has(parsed.recommendedLevel as ServerLearningLevel)) {
-        parsed.recommendedLevel = 'level0';
+      const parsed = parseStrictModelJson<{
+        recommendedLevel: ServerLearningLevel;
+        cefrLevel: string;
+        heardTranscript?: string;
+        confidenceSummary: string;
+        strengths: string[];
+        focusAreas: string[];
+        blockers: string[];
+        scores: { fluency: number; grammar: number; pronunciation: number; vocabulary: number };
+        sampleCorrection?: { original: string; improved: string; why: string };
+      }>(response.text, 'four-stage CEFR speaking assessment');
+
+      const scoreValues = parsed.scores && [parsed.scores.fluency, parsed.scores.grammar, parsed.scores.pronunciation, parsed.scores.vocabulary];
+      if (
+        !ALLOWED_LEVELS.has(parsed.recommendedLevel) ||
+        !['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(parsed.cefrLevel) ||
+        typeof parsed.confidenceSummary !== 'string' ||
+        !Array.isArray(parsed.strengths) || !parsed.strengths.every((x) => typeof x === 'string') ||
+        !Array.isArray(parsed.focusAreas) || !parsed.focusAreas.every((x) => typeof x === 'string') ||
+        !Array.isArray(parsed.blockers) || !parsed.blockers.every((x) => typeof x === 'string') ||
+        !scoreValues || !scoreValues.every((x) => Number.isFinite(x) && x >= 0 && x <= 100)
+      ) {
+        throw new GeminiServiceError('The AI returned an incomplete assessment. Please try the four stages again.', 502, 'INVALID_AI_RESPONSE');
       }
-      res.json(parsed);
+      res.json({
+        ...parsed,
+        strengths: parsed.strengths.slice(0, 5),
+        focusAreas: parsed.focusAreas.slice(0, 5),
+        blockers: parsed.blockers.slice(0, 3),
+      });
     } catch (err) {
-      handleApiError(res, err, 'Could not evaluate your speaking sample right now.');
+      handleApiError(res, err, 'Could not evaluate your speaking level right now. Please try again.', runtime);
     }
   });
 
@@ -1011,6 +1264,44 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err, 'Could not analyze your pronunciation recording.', runtime);
+    }
+  });
+
+  // Personalised CEFR-matched shadowing sentence generator
+  router.post('/practice/shadowing', rateLimitMiddleware(30, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const level = normalizeServerLevel(req.body?.level);
+      const topic = validateString(req.body?.topic, 80) || 'Everyday conversation';
+      const response = await generateTextContent({
+        contents: `Create ONE natural, age-appropriate spoken-English shadowing sentence for an Assamese learner at ${level}. Topic: ${topic}. Choose a useful rhythm, consonant cluster, word ending, or connected-speech feature. Keep it meaningful, not an artificial tongue twister. A1/A2: 6–12 words. B1/B2: 10–18 words. C1/C2: 12–22 words. Include a short explanation of the sound/rhythm focus, a real-life context, and a concise Assamese Unicode tip. Return strict JSON.`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              sentence: { type: Type.STRING },
+              focus: { type: Type.STRING },
+              context: { type: Type.STRING },
+              assameseTip: { type: Type.STRING },
+            },
+            required: ['sentence', 'focus', 'context', 'assameseTip'],
+          },
+        },
+      });
+      const generated = parseStrictModelJson<{ sentence?: string; focus?: string; context?: string; assameseTip?: string }>(response.text, 'shadowing practice sentence');
+      if (!generated.sentence?.trim() || !generated.focus?.trim() || !generated.context?.trim() || typeof generated.assameseTip !== 'string') {
+        throw new GeminiServiceError('The AI returned an incomplete shadowing exercise. Please generate another sentence.', 502, 'INVALID_AI_RESPONSE');
+      }
+      res.json({
+        sentence: generated.sentence.trim().slice(0, 240),
+        focus: generated.focus.trim().slice(0, 160),
+        context: generated.context.trim().slice(0, 240),
+        assameseTip: generated.assameseTip.trim().slice(0, 240),
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not generate a shadowing sentence right now.', runtime);
     }
   });
 

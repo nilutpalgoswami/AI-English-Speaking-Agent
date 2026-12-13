@@ -1,5 +1,5 @@
 /**
- * Safe HTTP JSON client for SpeakUp AI.
+ * Safe HTTP JSON client for Linguora AI.
  * Never blindly calls response.json(). Checks HTTP status and Content-Type,
  * handles HTML / plain-text error pages gracefully, and returns user-friendly errors.
  */
@@ -147,7 +147,7 @@ function friendlyStatusMessage(status: number): string {
     default:
       return status >= 500
         ? 'The AI service encountered a temporary server error. Please try again.'
-        : 'Could not reach SpeakUp AI. Check your internet connection and retry.';
+        : 'Could not reach Linguora AI. Check your internet connection and retry.';
   }
 }
 
@@ -212,7 +212,7 @@ export async function safeApiFetch<T>(
     }
     console.error('[SpeakUp API] Network failure', url, err);
     throw new ApiClientError(
-      'Unable to connect to the SpeakUp AI server. Please check your internet connection.',
+      'Unable to connect to the Linguora AI server. Please check your internet connection.',
       0,
       'NETWORK_ERROR'
     );

@@ -5,6 +5,7 @@ import {
   AudioLines,
   BookOpen,
   Briefcase,
+  BookMarked,
   CheckCircle2,
   Compass,
   Flame,
@@ -18,6 +19,7 @@ import {
   SpellCheck,
   Sun,
   TrendingUp,
+  Target,
   UserRound,
 } from 'lucide-react';
 import {
@@ -42,6 +44,12 @@ import {
   deleteVocabularyWord,
   loadDailyLogs,
   loadSpeakingSessions,
+  loadMistakeVault,
+  loadAssessmentHistory,
+  saveAssessmentRecord,
+  saveMistakeRecord,
+  markMistakeReviewed,
+  deleteMistakeRecord,
   loadUserProfile,
   loadVocabulary,
   recordCommonMistake,
@@ -53,8 +61,11 @@ import {
 } from './services/storageService';
 import {
   AppSection,
+  AssessmentHistoryItem,
   DailyProgressRecord,
   LearningLevel,
+  LevelAssessmentResult,
+  MistakeVaultItem,
   LessonUnit,
   SessionMode,
   SpeakingSessionRecord,
@@ -82,6 +93,8 @@ import {
 import { InterviewView } from './components/InterviewView';
 import { ProgressHistoryView } from './components/ProgressHistoryView';
 import { LevelAssessmentModal } from './components/LevelAssessmentModal';
+import { MistakeVaultView } from './components/MistakeVaultView';
+import { RoleplayMissionsView, RoleplayMission } from './components/RoleplayMissionsView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 function formatCloudSaveError(err: unknown, actionLabel: string): string {
@@ -95,12 +108,14 @@ function formatCloudSaveError(err: unknown, actionLabel: string): string {
   return `Could not save ${actionLabel}. Please try again.`;
 }
 
-const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson'];
+const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson', 'vault', 'missions'];
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
+  const [dataHydratedForUid, setDataHydratedForUid] = useState<string | null>(null);
+  const assessmentPromptedUidRef = useRef<string | null>(null);
   const [section, setSection] = useState<AppSection>('speak');
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
@@ -112,6 +127,8 @@ export default function App() {
   const [sessions, setSessions] = useState<SpeakingSessionRecord[]>([]);
   const [vocabList, setVocabList] = useState<VocabularyItem[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyProgressRecord[]>([]);
+  const [mistakeVault, setMistakeVault] = useState<MistakeVaultItem[]>([]);
+  const [assessmentHistory, setAssessmentHistory] = useState<AssessmentHistoryItem[]>([]);
 
   const updateProfileState = useCallback((next: UserProfile) => {
     profileRef.current = next;
@@ -198,12 +215,17 @@ export default function App() {
       setSessions([]);
       setVocabList([]);
       setDailyLogs([]);
+      setMistakeVault([]);
+      setAssessmentHistory([]);
+      setDataHydratedForUid(null);
+      assessmentPromptedUidRef.current = null;
       setDataLoading(false);
       return;
     }
 
     let cancelled = false;
     setDataLoading(true);
+    setDataHydratedForUid(null);
     const uid = user.uid;
 
     const hydrate = async () => {
@@ -214,15 +236,20 @@ export default function App() {
         updateProfileState(loadedProfile);
         setActiveTopic(loadedProfile.preferredTopic || 'Daily Life');
 
-        const [loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
+        const [loadedSessions, loadedVocab, loadedDaily, loadedMistakes, loadedAssessments] = await Promise.all([
           loadSpeakingSessions(uid),
           loadVocabulary(uid),
           loadDailyLogs(uid),
+          loadMistakeVault(uid),
+          loadAssessmentHistory(uid),
         ]);
         if (cancelled) return;
         setSessions(loadedSessions);
         setVocabList(loadedVocab);
         setDailyLogs(loadedDaily);
+        setMistakeVault(loadedMistakes);
+        setAssessmentHistory(loadedAssessments);
+        setDataHydratedForUid(uid);
 
         const nextLesson =
           LESSON_CURRICULUM.find((l) => l.id === loadedProfile.currentLessonId) ||
@@ -243,6 +270,17 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, user, showToast, updateProfileState]);
+
+  // New learners are guided through the four-stage CEFR assessment after their
+  // account data has loaded successfully. Existing learners with an assessment
+  // history go straight to their dashboard. The prompt is shown once per login.
+  useEffect(() => {
+    if (!user || dataLoading || dataHydratedForUid !== user.uid) return;
+    if (assessmentHistory.length > 0) return;
+    if (assessmentPromptedUidRef.current === user.uid) return;
+    assessmentPromptedUidRef.current = user.uid;
+    setAssessmentOpen(true);
+  }, [user, dataLoading, dataHydratedForUid, assessmentHistory.length]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -290,7 +328,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
           <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
-          <span>Opening SpeakUp AI...</span>
+          <span>Opening Linguora AI...</span>
         </div>
       </div>
     );
@@ -330,7 +368,7 @@ export default function App() {
     }
   };
 
-  const handleApplyAssessedLevel = async (level: LearningLevel) => {
+  const handleApplyAssessedLevel = async (level: LearningLevel, assessment?: LevelAssessmentResult) => {
     const meta = LEARNING_LEVELS.find((l) => l.id === level) || LEARNING_LEVELS[0];
     const nextLesson = getNextRecommendedLesson(profileRef.current.completedLessons || [], level);
     try {
@@ -341,7 +379,11 @@ export default function App() {
       });
       updateProfileState(updated);
       setActiveLesson(nextLesson);
-      showToast(`Learning level updated to ${meta.shortLabel}.`);
+      if (assessment?.cefrLevel && assessment.scores) {
+        const savedAssessment = await saveAssessmentRecord(uid, assessment);
+        setAssessmentHistory((previous) => [savedAssessment, ...previous].slice(0, 20));
+      }
+      showToast(`Learning level updated to ${assessment?.cefrLevel || meta.shortLabel}.`);
     } catch (err) {
       console.error(err);
       showToast(formatCloudSaveError(err, 'learning level'), 'error');
@@ -356,6 +398,30 @@ export default function App() {
         console.error(err);
         showToast(formatCloudSaveError(err, 'grammar note'), 'error');
       });
+  };
+
+  const handleDeleteMistake = async (mistakeId: string) => {
+    try {
+      await deleteMistakeRecord(uid, mistakeId);
+      setMistakeVault((previous) => previous.filter((item) => item.id !== mistakeId));
+      showToast('Correction removed from your Mistake Vault.');
+    } catch (err) {
+      console.error(err);
+      showToast(formatCloudSaveError(err, 'saved correction'), 'error');
+      throw err;
+    }
+  };
+
+  const handleMarkMistakeReviewed = async (item: MistakeVaultItem) => {
+    try {
+      const updated = await markMistakeReviewed(uid, item);
+      setMistakeVault((previous) => previous.map((entry) => entry.id === item.id ? updated : entry));
+      showToast('Review progress saved.');
+    } catch (err) {
+      console.error(err);
+      showToast(formatCloudSaveError(err, 'review progress'), 'error');
+      throw err;
+    }
   };
 
   const handleSaveWord = async (vocab: SuggestedVocab) => {
@@ -430,7 +496,7 @@ export default function App() {
     }
 
     const transcriptPreview = payload.transcript
-      .map((m) => `${m.role === 'ai' ? 'SpeakUp AI' : 'You'}: ${m.text}`)
+      .map((m) => `${m.role === 'ai' ? 'Linguora AI' : 'You'}: ${m.text}`)
       .join('\n')
       .slice(0, 3900);
 
@@ -446,6 +512,26 @@ export default function App() {
         correctionsCount: payload.correctionsCount,
       });
       setSessions((prev) => [saved, ...prev]);
+
+      const newCorrections = payload.transcript.filter(
+        (message) => message.role === 'user' && message.correction?.hasMistake
+      );
+      if (newCorrections.length > 0) {
+        const mistakeResults = await Promise.allSettled(
+          newCorrections.map((message) =>
+            saveMistakeRecord(uid, message.correction!, message.text, payload.level)
+          )
+        );
+        const savedMistakes = mistakeResults
+          .filter((item): item is PromiseFulfilledResult<MistakeVaultItem> => item.status === 'fulfilled')
+          .map((item) => item.value);
+        if (savedMistakes.length > 0) {
+          setMistakeVault((previous) => [...savedMistakes.reverse(), ...previous].slice(0, 100));
+        }
+        if (savedMistakes.length !== newCorrections.length) {
+          showToast('The speaking session was saved, but one or more corrections could not be added to your Mistake Vault.', 'error');
+        }
+      }
 
       const minutes = Math.max(1, Math.round(payload.durationSeconds / 60));
       const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profileRef.current, {
@@ -655,6 +741,17 @@ export default function App() {
     setSection('speak');
   };
 
+  const launchRoleplayMission = (mission: RoleplayMission) => {
+    setSpeakingRoomLesson(null);
+    setActiveTopic(mission.title);
+    setSessionMode('challenge');
+    setInterviewRole(undefined);
+    setChallengePrompt(
+      `${mission.prompt}\nScenario: ${mission.scenario}\nYour role: ${mission.role}.\nLearner goals: ${mission.goals.join('; ')}.\nHelpful starter phrases: ${mission.starterPhrases.join('; ')}.\nKeep the roleplay interactive: ask one question at a time, let the learner do most of the talking, and give a short review after the mission.`
+    );
+    setSection('speak');
+  };
+
   const desktopNavItems: {
     id: AppSection;
     label: string;
@@ -665,12 +762,14 @@ export default function App() {
     { id: 'lesson', label: "Today's Lesson", icon: GraduationCap },
     { id: 'topics', label: 'Daily Topics', icon: Compass },
     { id: 'challenge', label: 'Daily Challenge', icon: Flame },
+    { id: 'missions', label: 'Roleplay Missions', icon: Target },
     { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen },
     { id: 'grammar', label: 'Grammar', icon: SpellCheck },
     { id: 'pronunciation', label: 'Pronunciation', icon: AudioLines },
     { id: 'interview', label: 'Interview Practice', icon: Briefcase },
     { id: 'progress', label: 'Dashboard', icon: TrendingUp },
     { id: 'history', label: 'Speaking Sessions', icon: History },
+    { id: 'vault', label: 'Mistake Vault', icon: BookMarked },
   ];
 
   const isPracticeTabActive = PRACTICE_SECTIONS.includes(section);
@@ -689,7 +788,7 @@ export default function App() {
             </div>
             <div className="min-w-0">
               <span className="block font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                SpeakUp AI
+                Linguora AI
               </span>
               <span className="block text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
                 {currentLevelMeta.badge} · {(profile.completedLessons || []).length}/{LESSON_CURRICULUM.length} lessons
@@ -773,7 +872,7 @@ export default function App() {
             <Mic className="w-3.5 h-3.5" />
           </div>
           <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
-            SpeakUp AI
+            Linguora AI
           </span>
         </button>
 
@@ -819,6 +918,8 @@ export default function App() {
                 { id: 'grammar' as AppSection, label: 'Grammar' },
                 { id: 'pronunciation' as AppSection, label: 'Pronunciation' },
                 { id: 'interview' as AppSection, label: 'Interview' },
+                { id: 'vault' as AppSection, label: 'Mistake Vault' },
+                { id: 'missions' as AppSection, label: 'Roleplay Missions' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -840,6 +941,7 @@ export default function App() {
             <SpeakingRoom
               profile={profile}
               learnerFirstName={learnerFirstName}
+              mistakeMemory={mistakeVault.slice(0, 5).map((item) => `You said: ${item.original} → Better: ${item.naturalAlternative || item.corrected}`)}
               topic={activeTopic}
               sessionMode={sessionMode}
               interviewRole={interviewRole}
@@ -925,6 +1027,21 @@ export default function App() {
             <InterviewView onStartInterviewRoom={launchInterviewRoom} />
           )}
 
+          {section === 'missions' && (
+            <RoleplayMissionsView
+              currentLevel={profile.level}
+              onStartMission={launchRoleplayMission}
+            />
+          )}
+
+          {section === 'vault' && (
+            <MistakeVaultView
+              items={mistakeVault}
+              onDelete={handleDeleteMistake}
+              onMarkReviewed={handleMarkMistakeReviewed}
+            />
+          )}
+
           {(section === 'progress' || section === 'history') && (
             <ProgressHistoryView
               activeTab={section}
@@ -934,6 +1051,9 @@ export default function App() {
               dailyLogs={dailyLogs}
               savedVocabCount={vocabList.length}
               masteredVocabCount={vocabList.filter((w) => w.mastered).length}
+              mistakeVaultCount={mistakeVault.length}
+              assessmentHistory={assessmentHistory}
+              onOpenMistakeVault={() => setSection('vault')}
               onOpenAssessment={() => setAssessmentOpen(true)}
               onStartSpeaking={() => setSection('speak')}
               onResumeLesson={openLesson}
@@ -993,7 +1113,7 @@ export default function App() {
         isOpen={assessmentOpen}
         currentLevel={profile.level}
         onClose={() => setAssessmentOpen(false)}
-        onApplyLevel={(lvl) => void handleApplyAssessedLevel(lvl)}
+        onApplyLevel={(lvl, result) => void handleApplyAssessedLevel(lvl, result)}
       />
 
       {/* Non-intrusive Save / Error Toast */}

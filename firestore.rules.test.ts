@@ -289,6 +289,39 @@ class FirestoreRuleEngine {
     );
   }
 
+  private isValidMistake(data: DocData, userId: string, auth: AuthContext) {
+    const keys = ['userId','original','corrected','naturalAlternative','explanation','category','coachDimension','level','assameseTip','assameseScript','reviewCount','createdAt','lastReviewedAt','updatedAt'];
+    return !!auth && hasAll(data, keys) && hasOnly(data, keys) &&
+      data.userId === auth.uid && data.userId === userId &&
+      typeof data.original === 'string' && data.original.length > 0 && data.original.length <= 500 &&
+      typeof data.corrected === 'string' && data.corrected.length > 0 && data.corrected.length <= 500 &&
+      typeof data.naturalAlternative === 'string' && data.naturalAlternative.length <= 500 &&
+      typeof data.explanation === 'string' && data.explanation.length <= 500 &&
+      typeof data.category === 'string' && data.category.length <= 60 &&
+      typeof data.coachDimension === 'string' && data.coachDimension.length <= 40 &&
+      typeof data.level === 'string' && VALID_LEVELS.has(data.level) &&
+      typeof data.assameseTip === 'string' && data.assameseTip.length <= 300 &&
+      typeof data.assameseScript === 'string' && data.assameseScript.length <= 300 &&
+      isInt(data.reviewCount) && (data.reviewCount as number) >= 0 &&
+      isTimestamp(data.createdAt) && (data.lastReviewedAt === null || isTimestamp(data.lastReviewedAt)) &&
+      isTimestamp(data.updatedAt);
+  }
+
+  private isValidAssessment(data: DocData, userId: string, auth: AuthContext) {
+    const keys = ['userId','cefrLevel','legacyLevel','scores','confidenceSummary','strengths','focusAreas','blockers','createdAt'];
+    const scores = data.scores as Record<string, unknown> | undefined;
+    return !!auth && hasAll(data, keys) && hasOnly(data, keys) &&
+      data.userId === auth.uid && data.userId === userId &&
+      typeof data.cefrLevel === 'string' && ['A1','A2','B1','B2','C1','C2'].includes(data.cefrLevel) &&
+      typeof data.legacyLevel === 'string' && VALID_LEVELS.has(data.legacyLevel) &&
+      !!scores && ['fluency','grammar','pronunciation','vocabulary'].every((key) => isInt(scores[key]) && (scores[key] as number) >= 0 && (scores[key] as number) <= 100) &&
+      typeof data.confidenceSummary === 'string' && data.confidenceSummary.length <= 500 &&
+      this.isValidStringList(data.strengths, 5, 180) &&
+      this.isValidStringList(data.focusAreas, 5, 180) &&
+      this.isValidStringList(data.blockers, 3, 180) &&
+      isTimestamp(data.createdAt);
+  }
+
   public evaluate(
     op: 'get' | 'list' | 'create' | 'update' | 'delete',
     docPath: string,
@@ -349,7 +382,7 @@ class FirestoreRuleEngine {
     // List subcollections: /users/{userId}/{sub}
     if (parts.length === 3 && parts[0] === 'users' && op === 'list') {
       const [, userId, sub] = parts;
-      if (!['sessions', 'vocabulary', 'dailyLogs'].includes(sub)) return false;
+      if (!['sessions', 'vocabulary', 'dailyLogs', 'mistakes', 'assessments'].includes(sub)) return false;
       if (!isSignedIn || !isValidId(userId) || auth.uid !== userId) return false;
       // Every matched doc in this subcollection must have resource.data.userId == auth.uid
       for (const [k, v] of this.docs.entries()) {
@@ -364,6 +397,37 @@ class FirestoreRuleEngine {
     if (parts.length === 4 && parts[0] === 'users') {
       const [, userId, sub, docId] = parts;
       const parentExists = this.docs.has(`users/${userId}`);
+
+      if (sub === 'mistakes' || sub === 'assessments') {
+        if (op === 'get') return isSignedIn && auth.uid === userId && isValidId(docId) && (existing === null || existing.userId === auth.uid);
+        if (op === 'create') {
+          if (!payload) return false;
+          const valid = sub === 'mistakes'
+            ? this.isValidMistake(payload, userId, auth)
+            : this.isValidAssessment(payload, userId, auth);
+          const timestamps = sub === 'mistakes'
+            ? payload.createdAt === SERVER_TIME && payload.updatedAt === SERVER_TIME && payload.reviewCount === 0 && payload.lastReviewedAt === null
+            : payload.createdAt === SERVER_TIME;
+          const ok = isVerified && isValidId(userId) && isValidId(docId) && auth.uid === userId && valid && timestamps && parentExists;
+          if (ok) this.docs.set(clean, { ...payload });
+          return ok;
+        }
+        if (op === 'update') {
+          if (sub !== 'mistakes' || !payload || !existing) return false;
+          const incoming = { ...existing, ...payload };
+          const ok = isVerified && auth.uid === userId && this.isValidMistake(incoming, userId, auth) &&
+            incoming.createdAt === existing.createdAt && incoming.lastReviewedAt === SERVER_TIME &&
+            incoming.updatedAt === SERVER_TIME && incoming.reviewCount === (existing.reviewCount as number) + 1 &&
+            affectedKeysOnly(incoming, existing, ['reviewCount', 'lastReviewedAt', 'updatedAt']);
+          if (ok) this.docs.set(clean, incoming);
+          return ok;
+        }
+        if (op === 'delete') {
+          const ok = isVerified && auth.uid === userId && existing !== null && existing.userId === auth.uid;
+          if (ok) this.docs.delete(clean);
+          return ok;
+        }
+      }
 
       if (sub === 'dailyLogs') {
         if (op === 'get') {
@@ -530,12 +594,12 @@ function runAllTests() {
   assert(rulesText.includes('allow read, write: if false;'), 'Global default-deny safety net present');
   assert(!/allow\s+(read|write|read\s*,\s*write)\s*:\s*if\s+true\s*;/.test(rulesText), 'No open allow-all rules exist');
   assert(
-    (rulesText.match(/\(resource == null \|\| resource\.data\.userId == request\.auth\.uid\)/g) || []).length === 3,
-    'All 3 subcollections (sessions, vocabulary, dailyLogs) safely permit non-existent doc get checks for owner'
+    (rulesText.match(/\(resource == null \|\| resource\.data\.userId == request\.auth\.uid\)/g) || [] ).length === 5,
+    'All 5 subcollections safely permit non-existent doc get checks for owner'
   );
   assert(
-    (rulesText.match(/allow list: if isSignedIn\(\) && isValidId\(userId\)\s+&& request\.auth\.uid == userId\s+&& resource\.data\.userId == request\.auth\.uid;/g) || []).length === 3,
-    'All 3 subcollections enforce rule-side resource.data.userId == request.auth.uid on list queries'
+    (rulesText.match(/allow list: if isSignedIn\(\) && isValidId\(userId\)\s+&& request\.auth\.uid == userId\s+&& resource\.data\.userId == request\.auth\.uid;/g) || [] ).length === 5,
+    'All 5 subcollections enforce rule-side resource.data.userId == request.auth.uid on list queries'
   );
 
   // 2. End-to-end authenticated User A & User B simulation
@@ -576,6 +640,45 @@ function runAllTests() {
     }),
     'User A creates own profile document'
   );
+
+  // Private learning memory and CEFR score history
+  const mistakePath = '/users/user_a/mistakes/mistake_1';
+  assert(engine.evaluate('create', mistakePath, userA, {
+    userId: 'user_a',
+    original: 'Yesterday I go to school.',
+    corrected: 'Yesterday, I went to school.',
+    naturalAlternative: 'I went to school yesterday.',
+    explanation: 'Use the past form went for a completed action.',
+    category: 'Past tense',
+    coachDimension: 'Grammar',
+    level: 'level0',
+    assameseTip: 'Yesterday hole past tense use koriba.',
+    assameseScript: 'Yesterday হ’লে past tense ব্যৱহাৰ কৰিবা।',
+    reviewCount: 0,
+    createdAt: SERVER_TIME,
+    lastReviewedAt: null,
+    updatedAt: SERVER_TIME,
+  }), 'User A saves a private correction to Mistake Vault');
+  assert(engine.evaluate('update', mistakePath, userA, {
+    reviewCount: 1,
+    lastReviewedAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+  }), 'User A marks a Mistake Vault correction reviewed');
+
+  const assessmentPath = '/users/user_a/assessments/assessment_1';
+  assert(engine.evaluate('create', assessmentPath, userA, {
+    userId: 'user_a',
+    cefrLevel: 'A1',
+    legacyLevel: 'level0',
+    scores: { fluency: 22, grammar: 18, pronunciation: 61, vocabulary: 28 },
+    confidenceSummary: 'A1 beginner: communicate simple personal information.',
+    strengths: ['Willingness to speak'],
+    focusAreas: ['Simple present sentences'],
+    blockers: ['Past tense forms'],
+    createdAt: SERVER_TIME,
+  }), 'User A saves a CEFR scorecard');
+
+
 
   // First-time Daily Log get (non-existent!) -> create -> update same day
   assert(
@@ -707,6 +810,9 @@ function runAllTests() {
   assert(engine.evaluate('list', '/users/user_a/dailyLogs', userA), 'User A reloads dailyLogs after refresh');
   assert(engine.evaluate('list', '/users/user_a/sessions', userA), 'User A reloads sessions after refresh');
   assert(engine.evaluate('list', '/users/user_a/vocabulary', userA), 'User A reloads vocabulary after refresh');
+  assert(engine.evaluate('list', '/users/user_a/mistakes', userA), 'User A reloads Mistake Vault after refresh');
+  assert(engine.evaluate('list', '/users/user_a/assessments', userA), 'User A reloads CEFR assessment history after refresh');
+
 
   // 3. Cross-user isolation: User B denied EVERY operation on User A's records
   assert(!engine.evaluate('get', `/users/user_a/dailyLogs/${today}`, userB), 'Cross-user: User B denied reading User A existing dailyLog');
@@ -734,6 +840,11 @@ function runAllTests() {
   );
   assert(!engine.evaluate('delete', `/users/user_a/dailyLogs/${today}`, userB), 'Cross-user: User B denied deleting User A dailyLog');
   assert(!engine.evaluate('list', '/users/user_a/vocabulary', userB), 'Cross-user: User B denied listing User A vocabulary');
+  assert(!engine.evaluate('get', mistakePath, userB), 'Cross-user: User B denied reading User A Mistake Vault entry');
+  assert(!engine.evaluate('list', '/users/user_a/mistakes', userB), 'Cross-user: User B denied listing User A Mistake Vault');
+  assert(!engine.evaluate('get', assessmentPath, userB), 'Cross-user: User B denied reading User A CEFR scorecard');
+  assert(!engine.evaluate('list', '/users/user_a/assessments', userB), 'Cross-user: User B denied listing User A assessment history');
+
 
   // Invalid date ID / negative / NaN / unauthenticated write checks
   assert(

@@ -155,6 +155,58 @@ export function playBase64Audio(
   });
 }
 
+async function getBrowserEnglishVoice(): Promise<SpeechSynthesisVoice | null> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const chooseVoice = () => {
+    const voices = window.speechSynthesis.getVoices();
+    const englishVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
+    if (englishVoices.length === 0) return null;
+    return (
+      englishVoices.find((voice) => voice.lang.toLowerCase() === 'en-in') ||
+      englishVoices.find((voice) => voice.lang.toLowerCase().startsWith('en-in')) ||
+      englishVoices.find((voice) => voice.lang.toLowerCase() === 'en-us') ||
+      englishVoices.find((voice) => voice.lang.toLowerCase() === 'en-gb') ||
+      englishVoices[0]
+    );
+  };
+
+  const current = chooseVoice();
+  if (current) return current;
+
+  // Android and some desktop browsers populate their system voices asynchronously.
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (voice: SpeechSynthesisVoice | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged);
+      resolve(voice);
+    };
+    const onVoicesChanged = () => finish(chooseVoice());
+    const timer = window.setTimeout(() => finish(chooseVoice()), 180);
+    window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
+  });
+}
+
+function playWithBrowserEnglishVoice(
+  text: string,
+  voice: SpeechSynthesisVoice,
+  speed: number
+): Promise<void> {
+  stopActiveAudioPlayback();
+  return new Promise((resolve, reject) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang || 'en-IN';
+    utterance.rate = Math.min(1.2, Math.max(0.78, speed));
+    utterance.pitch = 1.0;
+    utterance.onend = () => resolve();
+    utterance.onerror = (event) => reject(new Error(event.error || 'Device English voice playback failed.'));
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
 export async function speakTextWithTTS(
   text: string,
   options: {
@@ -164,6 +216,23 @@ export async function speakTextWithTTS(
     language?: 'english' | 'assamese';
   } = {}
 ): Promise<{ audioBase64: string; mimeType: string; engine: string }> {
+  const speechSpeed = options.speechSpeed ?? 1;
+  if (options.language !== 'assamese') {
+    const localVoice = await getBrowserEnglishVoice();
+    if (localVoice) {
+      try {
+        await playWithBrowserEnglishVoice(text, localVoice, speechSpeed);
+        return {
+          audioBase64: '',
+          mimeType: '',
+          engine: `browser-speech-synthesis:${localVoice.lang}`,
+        };
+      } catch (browserError) {
+        console.warn('[Linguora TTS] Device voice failed; using server voice fallback.', browserError);
+      }
+    }
+  }
+
   const data = await safeApiFetch<{
     audioBase64?: string;
     mimeType?: string;
@@ -175,7 +244,7 @@ export async function speakTextWithTTS(
       text,
       voiceName: options.voiceName || 'Zephyr',
       level: options.level || 'level0',
-      speechSpeed: options.speechSpeed || 1,
+      speechSpeed,
       language: options.language || 'english',
     }),
   });
@@ -185,7 +254,7 @@ export async function speakTextWithTTS(
   }
 
   const mime = data.mimeType || 'audio/wav';
-  await playBase64Audio(data.audioBase64, mime, options.speechSpeed || 1);
+  await playBase64Audio(data.audioBase64, mime, speechSpeed);
   return {
     audioBase64: data.audioBase64,
     mimeType: mime,

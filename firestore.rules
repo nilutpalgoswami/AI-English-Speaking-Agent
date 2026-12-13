@@ -171,6 +171,62 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+
+    function isValidMistake(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'original', 'corrected', 'naturalAlternative', 'explanation',
+          'category', 'coachDimension', 'level', 'assameseTip', 'assameseScript',
+          'reviewCount', 'createdAt', 'lastReviewedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'original', 'corrected', 'naturalAlternative', 'explanation',
+          'category', 'coachDimension', 'level', 'assameseTip', 'assameseScript',
+          'reviewCount', 'createdAt', 'lastReviewedAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.original is string && data.original.size() >= 1 && data.original.size() <= 500
+        && data.corrected is string && data.corrected.size() >= 1 && data.corrected.size() <= 500
+        && data.naturalAlternative is string && data.naturalAlternative.size() <= 500
+        && data.explanation is string && data.explanation.size() <= 500
+        && data.category is string && data.category.size() <= 60
+        && data.coachDimension is string && data.coachDimension.size() <= 40
+        && isValidLevel(data.level)
+        && data.assameseTip is string && data.assameseTip.size() <= 300
+        && data.assameseScript is string && data.assameseScript.size() <= 300
+        && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000
+        && data.createdAt is timestamp
+        && (data.lastReviewedAt == null || data.lastReviewedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessment(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'cefrLevel', 'legacyLevel', 'scores', 'confidenceSummary',
+          'strengths', 'focusAreas', 'blockers', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'cefrLevel', 'legacyLevel', 'scores', 'confidenceSummary',
+          'strengths', 'focusAreas', 'blockers', 'createdAt'
+        ])
+        && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.cefrLevel in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
+        && isValidLevel(data.legacyLevel)
+        && data.scores is map
+        && data.scores.keys().hasAll(['fluency', 'grammar', 'pronunciation', 'vocabulary'])
+        && data.scores.keys().hasOnly(['fluency', 'grammar', 'pronunciation', 'vocabulary'])
+        && data.scores.fluency is int && data.scores.fluency >= 0 && data.scores.fluency <= 100
+        && data.scores.grammar is int && data.scores.grammar >= 0 && data.scores.grammar <= 100
+        && data.scores.pronunciation is int && data.scores.pronunciation >= 0 && data.scores.pronunciation <= 100
+        && data.scores.vocabulary is int && data.scores.vocabulary >= 0 && data.scores.vocabulary <= 100
+        && data.confidenceSummary is string && data.confidenceSummary.size() <= 500
+        && isValidStringList(data.strengths, 5, 180)
+        && isValidStringList(data.focusAreas, 5, 180)
+        && isValidStringList(data.blockers, 3, 180)
+        && data.createdAt is timestamp;
+    }
+
     // Collection: /users/{userId}
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -284,6 +340,75 @@ service cloud.firestore {
         allow delete: if isVerifiedUser()
           && isValidId(userId)
           && isValidId(wordId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+      }
+
+
+      // Subcollection: /users/{userId}/mistakes/{mistakeId}
+      match /mistakes/{mistakeId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(mistakeId)
+          && request.auth.uid == userId
+          && (resource == null || resource.data.userId == request.auth.uid);
+
+        allow list: if isSignedIn() && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(mistakeId)
+          && request.auth.uid == userId
+          && isValidMistake(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().reviewCount == 0
+          && incoming().lastReviewedAt == null
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(mistakeId)
+          && request.auth.uid == userId
+          && isValidMistake(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().lastReviewedAt == request.time
+          && incoming().reviewCount == existing().reviewCount + 1
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reviewCount', 'lastReviewedAt', 'updatedAt'])
+          && userProfileExists(userId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(mistakeId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/assessments/{assessmentId}
+      match /assessments/{assessmentId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(assessmentId)
+          && request.auth.uid == userId
+          && (resource == null || resource.data.userId == request.auth.uid);
+
+        allow list: if isSignedIn() && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(assessmentId)
+          && request.auth.uid == userId
+          && isValidAssessment(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(assessmentId)
           && request.auth.uid == userId
           && resource.data.userId == request.auth.uid;
       }
