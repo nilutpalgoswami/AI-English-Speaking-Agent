@@ -300,6 +300,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         '/api/ws',
         '/api/transcribe',
         '/api/converse',
+        '/api/voice-turn',
         '/api/lesson/turn',
         '/api/analyze-turn',
         '/api/tts',
