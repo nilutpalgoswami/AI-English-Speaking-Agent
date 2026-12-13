@@ -428,7 +428,7 @@ Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effor
         parts: [{ text: promptText }],
       });
 
-      const response = await generateTextContent({
+      const response = await generateFastTextContent({
         contents: conversationHistory,
         config: {
           systemInstruction,
