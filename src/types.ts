@@ -1,3 +1,5 @@
+export type CEFRLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+
 export type LearningLevel =
   | 'level0'
   | 'level1'
@@ -32,7 +34,8 @@ export type AppSection =
   | 'pronunciation'
   | 'interview'
   | 'progress'
-  | 'history';
+  | 'history'
+  | 'vault';
 
 export type VoiceStatus = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 
@@ -136,6 +139,40 @@ export interface VocabularyItem {
   example: string;
   level: LearningLevel;
   mastered: boolean;
+  createdAtMs: number;
+}
+
+export interface MistakeVaultItem {
+  id: string;
+  userId: string;
+  original: string;
+  corrected: string;
+  naturalAlternative: string;
+  explanation: string;
+  category: string;
+  coachDimension: string;
+  assameseTip: string;
+  assameseScript: string;
+  reviewCount: number;
+  createdAtMs: number;
+  lastReviewedAtMs?: number;
+}
+
+export interface AssessmentHistoryItem {
+  id: string;
+  userId: string;
+  cefrLevel: CEFRLevel;
+  legacyLevel: LearningLevel;
+  scores: {
+    fluency: number;
+    grammar: number;
+    pronunciation: number;
+    vocabulary: number;
+  };
+  confidenceSummary: string;
+  strengths: string[];
+  focusAreas: string[];
+  blockers: string[];
   createdAtMs: number;
 }
 
