@@ -349,7 +349,7 @@ class FirestoreRuleEngine {
     // List subcollections: /users/{userId}/{sub}
     if (parts.length === 3 && parts[0] === 'users' && op === 'list') {
       const [, userId, sub] = parts;
-      if (!['sessions', 'vocabulary', 'dailyLogs'].includes(sub)) return false;
+      if (!['sessions', 'vocabulary', 'dailyLogs', 'mistakes', 'assessments'].includes(sub)) return false;
       if (!isSignedIn || !isValidId(userId) || auth.uid !== userId) return false;
       // Every matched doc in this subcollection must have resource.data.userId == auth.uid
       for (const [k, v] of this.docs.entries()) {
@@ -530,12 +530,12 @@ function runAllTests() {
   assert(rulesText.includes('allow read, write: if false;'), 'Global default-deny safety net present');
   assert(!/allow\s+(read|write|read\s*,\s*write)\s*:\s*if\s+true\s*;/.test(rulesText), 'No open allow-all rules exist');
   assert(
-    (rulesText.match(/\(resource == null \|\| resource\.data\.userId == request\.auth\.uid\)/g) || []).length === 3,
-    'All 3 subcollections (sessions, vocabulary, dailyLogs) safely permit non-existent doc get checks for owner'
+    (rulesText.match(/\(resource == null \|\| resource\.data\.userId == request\.auth\.uid\)/g) || [] ).length === 5,
+    'All 5 subcollections safely permit non-existent doc get checks for owner'
   );
   assert(
-    (rulesText.match(/allow list: if isSignedIn\(\) && isValidId\(userId\)\s+&& request\.auth\.uid == userId\s+&& resource\.data\.userId == request\.auth\.uid;/g) || []).length === 3,
-    'All 3 subcollections enforce rule-side resource.data.userId == request.auth.uid on list queries'
+    (rulesText.match(/allow list: if isSignedIn\(\) && isValidId\(userId\)\s+&& request\.auth\.uid == userId\s+&& resource\.data\.userId == request\.auth\.uid;/g) || [] ).length === 5,
+    'All 5 subcollections enforce rule-side resource.data.userId == request.auth.uid on list queries'
   );
 
   // 2. End-to-end authenticated User A & User B simulation
