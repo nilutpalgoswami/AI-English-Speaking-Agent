@@ -19,6 +19,7 @@ import {
   SpellCheck,
   Sun,
   TrendingUp,
+  Target,
   UserRound,
 } from 'lucide-react';
 import {
@@ -93,6 +94,7 @@ import { InterviewView } from './components/InterviewView';
 import { ProgressHistoryView } from './components/ProgressHistoryView';
 import { LevelAssessmentModal } from './components/LevelAssessmentModal';
 import { MistakeVaultView } from './components/MistakeVaultView';
+import { RoleplayMissionsView, RoleplayMission } from './components/RoleplayMissionsView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 function formatCloudSaveError(err: unknown, actionLabel: string): string {
@@ -106,7 +108,7 @@ function formatCloudSaveError(err: unknown, actionLabel: string): string {
   return `Could not save ${actionLabel}. Please try again.`;
 }
 
-const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson', 'vault'];
+const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson', 'vault', 'missions'];
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -722,6 +724,17 @@ export default function App() {
     setSection('speak');
   };
 
+  const launchRoleplayMission = (mission: RoleplayMission) => {
+    setSpeakingRoomLesson(null);
+    setActiveTopic(mission.title);
+    setSessionMode('challenge');
+    setInterviewRole(undefined);
+    setChallengePrompt(
+      `${mission.prompt}\nScenario: ${mission.scenario}\nYour role: ${mission.role}.\nLearner goals: ${mission.goals.join('; ')}.\nHelpful starter phrases: ${mission.starterPhrases.join('; ')}.\nKeep the roleplay interactive: ask one question at a time, let the learner do most of the talking, and give a short review after the mission.`
+    );
+    setSection('speak');
+  };
+
   const desktopNavItems: {
     id: AppSection;
     label: string;
@@ -732,6 +745,7 @@ export default function App() {
     { id: 'lesson', label: "Today's Lesson", icon: GraduationCap },
     { id: 'topics', label: 'Daily Topics', icon: Compass },
     { id: 'challenge', label: 'Daily Challenge', icon: Flame },
+    { id: 'missions', label: 'Roleplay Missions', icon: Target },
     { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen },
     { id: 'grammar', label: 'Grammar', icon: SpellCheck },
     { id: 'pronunciation', label: 'Pronunciation', icon: AudioLines },
@@ -888,6 +902,7 @@ export default function App() {
                 { id: 'pronunciation' as AppSection, label: 'Pronunciation' },
                 { id: 'interview' as AppSection, label: 'Interview' },
                 { id: 'vault' as AppSection, label: 'Mistake Vault' },
+                { id: 'missions' as AppSection, label: 'Roleplay Missions' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -992,6 +1007,13 @@ export default function App() {
 
           {section === 'interview' && (
             <InterviewView onStartInterviewRoom={launchInterviewRoom} />
+          )}
+
+          {section === 'missions' && (
+            <RoleplayMissionsView
+              currentLevel={profile.level}
+              onStartMission={launchRoleplayMission}
+            />
           )}
 
           {section === 'vault' && (
