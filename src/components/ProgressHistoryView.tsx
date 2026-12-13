@@ -21,6 +21,7 @@ import {
 } from '../data/curriculum';
 import {
   AppSection,
+  AssessmentHistoryItem,
   DailyProgressRecord,
   LessonUnit,
   SpeakingSessionRecord,
@@ -36,6 +37,9 @@ interface ProgressHistoryViewProps {
   dailyLogs: DailyProgressRecord[];
   savedVocabCount: number;
   masteredVocabCount: number;
+  mistakeVaultCount: number;
+  assessmentHistory: AssessmentHistoryItem[];
+  onOpenMistakeVault: () => void;
   onOpenAssessment: () => void;
   onStartSpeaking: () => void;
   onResumeLesson: (lesson: LessonUnit) => void;
@@ -52,6 +56,9 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
   dailyLogs,
   savedVocabCount,
   masteredVocabCount,
+  mistakeVaultCount,
+  assessmentHistory,
+  onOpenMistakeVault,
   onOpenAssessment,
   onStartSpeaking,
   onResumeLesson,
@@ -180,6 +187,50 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                 Start Today&apos;s Lesson
               </button>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111822] p-5 flex flex-col justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 flex items-center justify-center text-amber-700 dark:text-amber-300"><BookMarked className="h-5 w-5" /></div>
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white">Personal Mistake Vault</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Corrections collected from your own speaking sessions.</p>
+                </div>
+              </div>
+              <div className="flex items-end justify-between gap-3">
+                <p className="text-2xl font-bold text-slate-900 dark:text-white">{mistakeVaultCount}<span className="ml-1 text-xs font-medium text-slate-500">saved corrections</span></p>
+                <button type="button" onClick={onOpenMistakeVault} className="min-h-[40px] rounded-xl bg-teal-700 hover:bg-teal-800 px-3.5 text-xs font-semibold text-white">Review mistakes</button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111822] p-5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white">CEFR level history</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Your saved speaking assessments (A1–C2).</p>
+                </div>
+                <button type="button" onClick={onOpenAssessment} className="min-h-[36px] rounded-xl border border-slate-200 dark:border-slate-700 px-3 text-xs font-semibold text-teal-700 dark:text-teal-300">Retake test</button>
+              </div>
+              {assessmentHistory.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 text-xs text-slate-500 dark:text-slate-400">Complete the four-stage speaking assessment to start your CEFR score history.</p>
+              ) : (
+                <div className="space-y-2">
+                  {assessmentHistory.slice(0, 3).map((assessment) => (
+                    <div key={assessment.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 px-3 py-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="h-9 min-w-9 rounded-lg bg-teal-700 text-white flex items-center justify-center text-sm font-bold">{assessment.cefrLevel}</span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">{assessment.confidenceSummary}</p>
+                          <p className="text-[10px] text-slate-500">{new Date(assessment.createdAtMs).toLocaleDateString()}</p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-slate-500">F {assessment.scores.fluency} · G {assessment.scores.grammar}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
 
           {/* 5-metric KPI grid */}
