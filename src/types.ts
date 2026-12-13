@@ -224,10 +224,18 @@ export interface DailyChallengeEvaluation {
 
 export interface LevelAssessmentResult {
   recommendedLevel: LearningLevel;
+  cefrLevel?: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
   heardTranscript?: string;
   confidenceSummary: string;
   strengths: string[];
   focusAreas: string[];
+  blockers?: string[];
+  scores?: {
+    fluency: number;
+    grammar: number;
+    pronunciation: number;
+    vocabulary: number;
+  };
   sampleCorrection?: {
     original: string;
     improved: string;
