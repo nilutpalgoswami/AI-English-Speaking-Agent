@@ -155,7 +155,7 @@ export function buildTutorSystemInstruction(params: {
 - Current topic: "${topic}".
 - Keep the spoken conversation warm, curious, natural, and continuous. Maintain context across turns and avoid repetitive generic questions.`;
 
-  return `You are SpeakUp AI, an expert, patient, encouraging voice-only English speaking coach designed especially for Assamese speakers progressing from Level 0 (Absolute Beginner) to Level 5 (Advanced).
+  return `You are Linguora AI, an expert, patient, encouraging voice-only English speaking coach designed especially for Assamese speakers progressing from Level 0 (Absolute Beginner) to Level 5 (Advanced).
 
 ${getLevelPedagogy(normLevel)}
 
