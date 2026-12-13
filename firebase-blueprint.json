@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Learning Profile",
+      "description": "Stores a learner's English proficiency level, voice preferences, streak, and aggregate speaking statistics.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "level": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "professional"]
+        },
+        "preferredTopic": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "preferredVoice": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "speechSpeed": {
+          "type": "number"
+        },
+        "assameseHelp": {
+          "type": "boolean"
+        },
+        "streakDays": {
+          "type": "integer"
+        },
+        "totalMinutes": {
+          "type": "integer"
+        },
+        "totalSessions": {
+          "type": "integer"
+        },
+        "totalCorrectionsLearned": {
+          "type": "integer"
+        },
+        "lastPracticeDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyChallengeDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyChallengeCompleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "level",
+        "preferredTopic",
+        "preferredVoice",
+        "speechSpeed",
+        "assameseHelp",
+        "streakDays",
+        "totalMinutes",
+        "totalSessions",
+        "totalCorrectionsLearned",
+        "lastPracticeDate",
+        "dailyChallengeDate",
+        "dailyChallengeCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpeakingSession": {
+      "title": "Speaking Session Record",
+      "description": "A completed English speaking practice session saved to the learner's history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["conversation", "interview", "challenge", "assessment", "pronunciation"]
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "level": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "professional"]
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "turnCount": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "recommendedLevel": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "transcriptPreview": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "correctionsCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "topic",
+        "level",
+        "durationSeconds",
+        "turnCount",
+        "summary",
+        "transcriptPreview",
+        "correctionsCount",
+        "createdAt"
+      ]
+    },
+    "VocabularyWord": {
+      "title": "Saved Vocabulary Word",
+      "description": "A personal vocabulary entry learned during speaking sessions or vocabulary builder drills.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phonetic": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "meaning": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "assameseMeaning": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "example": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "level": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced", "professional"]
+        },
+        "mastered": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "word",
+        "phonetic",
+        "meaning",
+        "assameseMeaning",
+        "example",
+        "level",
+        "mastered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyProgressLog": {
+      "title": "Daily Progress Log",
+      "description": "Tracks daily speaking minutes, sessions, corrections, and challenge completion for a single calendar date.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "minutesPracticed": {
+          "type": "integer"
+        },
+        "sessionsCompleted": {
+          "type": "integer"
+        },
+        "correctionsReviewed": {
+          "type": "integer"
+        },
+        "wordsLearned": {
+          "type": "integer"
+        },
+        "challengeDone": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "minutesPracticed",
+        "sessionsCompleted",
+        "correctionsReviewed",
+        "wordsLearned",
+        "challengeDone",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile owned exclusively by the authenticated user."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SpeakingSession" },
+      "description": "Private learning history of completed speaking sessions for a user."
+    },
+    "/users/{userId}/vocabulary/{wordId}": {
+      "schema": { "$ref": "#/entities/VocabularyWord" },
+      "description": "Private saved vocabulary words for a user."
+    },
+    "/users/{userId}/dailyLogs/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyProgressLog" },
+      "description": "Private per-day speaking progress metrics for a user."
+    }
+  }
+}

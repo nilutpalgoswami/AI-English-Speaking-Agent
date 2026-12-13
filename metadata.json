@@ -1,0 +1,6 @@
+{
+  "name": "SpeakUp AI",
+  "description": "Your personal AI English speaking partner for continuous natural voice conversations, gentle grammar coaching, Anglo-Assamese understanding, and daily fluency practice.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

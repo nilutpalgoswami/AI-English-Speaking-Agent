@@ -1,0 +1,285 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLevel(val) {
+      return val is string && val in ['beginner', 'intermediate', 'advanced', 'professional'];
+    }
+
+    function isValidMode(val) {
+      return val is string && val in ['conversation', 'interview', 'challenge', 'assessment', 'pronunciation'];
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Entity Validation Blueprints (Pillar 2)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'level', 'preferredTopic', 'preferredVoice',
+          'speechSpeed', 'assameseHelp', 'streakDays', 'totalMinutes',
+          'totalSessions', 'totalCorrectionsLearned', 'lastPracticeDate',
+          'dailyChallengeDate', 'dailyChallengeCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'level', 'preferredTopic', 'preferredVoice',
+          'speechSpeed', 'assameseHelp', 'streakDays', 'totalMinutes',
+          'totalSessions', 'totalCorrectionsLearned', 'lastPracticeDate',
+          'dailyChallengeDate', 'dailyChallengeCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidLevel(data.level)
+        && data.preferredTopic is string && data.preferredTopic.size() >= 1 && data.preferredTopic.size() <= 60
+        && data.preferredVoice is string && data.preferredVoice.size() >= 1 && data.preferredVoice.size() <= 40
+        && data.speechSpeed is number && data.speechSpeed >= 0.7 && data.speechSpeed <= 1.35
+        && data.assameseHelp is bool
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000
+        && data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 1000000
+        && data.totalSessions is int && data.totalSessions >= 0 && data.totalSessions <= 100000
+        && data.totalCorrectionsLearned is int && data.totalCorrectionsLearned >= 0 && data.totalCorrectionsLearned <= 100000
+        && data.lastPracticeDate is string && data.lastPracticeDate.size() <= 16
+        && data.dailyChallengeDate is string && data.dailyChallengeDate.size() <= 16
+        && data.dailyChallengeCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpeakingSession(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'mode', 'topic', 'level', 'durationSeconds',
+          'turnCount', 'summary', 'transcriptPreview', 'correctionsCount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'mode', 'topic', 'level', 'durationSeconds',
+          'turnCount', 'summary', 'recommendedLevel', 'transcriptPreview',
+          'correctionsCount', 'createdAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && isValidMode(data.mode)
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80
+        && isValidLevel(data.level)
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 14400
+        && data.turnCount is int && data.turnCount >= 0 && data.turnCount <= 500
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000
+        && (!('recommendedLevel' in data) || (data.recommendedLevel is string && data.recommendedLevel.size() <= 32))
+        && data.transcriptPreview is string && data.transcriptPreview.size() <= 4000
+        && data.correctionsCount is int && data.correctionsCount >= 0 && data.correctionsCount <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVocabularyWord(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'word', 'phonetic', 'meaning', 'assameseMeaning',
+          'example', 'level', 'mastered', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'word', 'phonetic', 'meaning', 'assameseMeaning',
+          'example', 'level', 'mastered', 'createdAt', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.word is string && data.word.size() >= 1 && data.word.size() <= 80
+        && data.phonetic is string && data.phonetic.size() <= 80
+        && data.meaning is string && data.meaning.size() >= 1 && data.meaning.size() <= 400
+        && data.assameseMeaning is string && data.assameseMeaning.size() <= 300
+        && data.example is string && data.example.size() >= 1 && data.example.size() <= 400
+        && isValidLevel(data.level)
+        && data.mastered is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, userId, dateId) {
+      return data.keys().hasAll([
+          'userId', 'date', 'minutesPracticed', 'sessionsCompleted',
+          'correctionsReviewed', 'wordsLearned', 'challengeDone', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'date', 'minutesPracticed', 'sessionsCompleted',
+          'correctionsReviewed', 'wordsLearned', 'challengeDone', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == request.auth.uid && data.userId == userId
+        && isValidId(data.userId)
+        && data.date is string && data.date == dateId && isValidDateId(data.date)
+        && data.minutesPracticed is int && data.minutesPracticed >= 0 && data.minutesPracticed <= 1440
+        && data.sessionsCompleted is int && data.sessionsCompleted >= 0 && data.sessionsCompleted <= 200
+        && data.correctionsReviewed is int && data.correctionsReviewed >= 0 && data.correctionsReviewed <= 500
+        && data.wordsLearned is int && data.wordsLearned >= 0 && data.wordsLearned <= 200
+        && data.challengeDone is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection: /users/{userId}
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update learning preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'level', 'preferredTopic', 'preferredVoice', 'speechSpeed', 'assameseHelp', 'updatedAt'
+          ])
+          ||
+          // Action: Record practice session or daily challenge progress
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'level', 'streakDays', 'totalMinutes', 'totalSessions',
+            'totalCorrectionsLearned', 'lastPracticeDate',
+            'dailyChallengeDate', 'dailyChallengeCompleted', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+
+      // Subcollection: /users/{userId}/sessions/{sessionId}
+      match /sessions/{sessionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(sessionId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow list: if isSignedIn() && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && request.auth.uid == userId
+          && isValidSpeakingSession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/vocabulary/{wordId}
+      match /vocabulary/{wordId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(wordId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow list: if isSignedIn() && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(wordId)
+          && request.auth.uid == userId
+          && isValidVocabularyWord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(wordId)
+          && request.auth.uid == userId
+          && isValidVocabularyWord(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mastered', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(wordId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+      }
+
+      // Subcollection: /users/{userId}/dailyLogs/{dateId}
+      match /dailyLogs/{dateId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow list: if isSignedIn() && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidDateId(dateId)
+          && request.auth.uid == userId
+          && isValidDailyLog(incoming(), userId, dateId)
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidDateId(dateId)
+          && request.auth.uid == userId
+          && isValidDailyLog(incoming(), userId, dateId)
+          && incoming().userId == existing().userId
+          && incoming().date == existing().date
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'minutesPracticed', 'sessionsCompleted', 'correctionsReviewed',
+            'wordsLearned', 'challengeDone', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidDateId(dateId)
+          && request.auth.uid == userId
+          && resource.data.userId == request.auth.uid;
+      }
+    }
+  }
+}
