@@ -88,7 +88,7 @@ interface ConverseApiResponse {
   suggestedVocab?: SuggestedVocab & { include?: boolean };
 }
 
-const LIVE_CONNECT_TIMEOUT_MS = 8000;
+const LIVE_CONNECT_TIMEOUT_MS = 12000;
 
 function getTimeOfDayGreeting(): string {
   const hour = new Date().getHours();
@@ -532,7 +532,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         if (!mutedRef.current && !pausedRef.current && rms > 0.022) {
           vadSpeechStartedRef.current = true;
           vadLastLoudTimeRef.current = now;
-        } else if (vadSpeechStartedRef.current && now - vadLastLoudTimeRef.current > 1650) {
+        } else if (vadSpeechStartedRef.current && now - vadLastLoudTimeRef.current > 2200) {
           guidedRecorderRef.current?.stop();
           return;
         }
@@ -916,7 +916,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         const stream = await ensureMicStream();
 
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsPath = serverHealth?.runtime === 'vercel' ? '/api/ws' : '/ws/live';
+        const isLocalNodeHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+        const wsPath = serverHealth?.runtime === 'node' || isLocalNodeHost ? '/ws/live' : '/api/ws';
         const ws = new WebSocket(`${wsProtocol}//${window.location.host}${wsPath}`);
         wsRef.current = ws;
 
