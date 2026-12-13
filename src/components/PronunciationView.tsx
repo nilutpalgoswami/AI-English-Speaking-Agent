@@ -182,7 +182,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
             Shadowing & Pronunciation Lab
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Listen at Slow (0.8x) or Normal (1.0x), speak aloud, and receive genuine AI audio feedback.
+            Practise individual words, natural sentences, or AI-generated shadowing lines. Listen slowly, repeat aloud, and receive targeted feedback.
           </p>
         </div>
 
@@ -342,7 +342,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handlePlayModel(1.0, 'normal')}
-                disabled={playingMode !== null}
+                disabled={playingMode !== null || !targetText}
                 className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
