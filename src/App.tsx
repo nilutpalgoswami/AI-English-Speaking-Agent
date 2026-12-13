@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  AlertTriangle,
   AudioLines,
   BookOpen,
   Briefcase,
@@ -68,14 +69,31 @@ import { SpeakingRoom } from './components/SpeakingRoom';
 import { LearningPathView } from './components/LearningPathView';
 import { TodaysLessonView } from './components/TodaysLessonView';
 import { TopicsView } from './components/TopicsView';
-import { DailyChallengeView } from './components/DailyChallengeView';
+import {
+  DailyChallengeFeedbackSummary,
+  DailyChallengeView,
+} from './components/DailyChallengeView';
 import { VocabularyView } from './components/VocabularyView';
 import { GrammarPracticeView } from './components/GrammarPracticeView';
-import { PronunciationView } from './components/PronunciationView';
+import {
+  PronunciationFeedbackSummary,
+  PronunciationView,
+} from './components/PronunciationView';
 import { InterviewView } from './components/InterviewView';
 import { ProgressHistoryView } from './components/ProgressHistoryView';
 import { LevelAssessmentModal } from './components/LevelAssessmentModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+
+function formatCloudSaveError(err: unknown, actionLabel: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.toLowerCase().includes('permission')) {
+    return `Could not save ${actionLabel} (database permissions error). Please refresh or sign in again.`;
+  }
+  if (raw.toLowerCase().includes('offline') || raw.toLowerCase().includes('network')) {
+    return `Could not save ${actionLabel} while offline. Please check your connection and try again.`;
+  }
+  return `Could not save ${actionLabel}. Please try again.`;
+}
 
 const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation', 'interview', 'path', 'lesson'];
 
@@ -90,9 +108,15 @@ export default function App() {
 
   // Learner data state (strictly hydrated from Firebase Firestore for authenticated user)
   const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile('', 'Learner'));
+  const profileRef = useRef<UserProfile>(profile);
   const [sessions, setSessions] = useState<SpeakingSessionRecord[]>([]);
   const [vocabList, setVocabList] = useState<VocabularyItem[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyProgressRecord[]>([]);
+
+  const updateProfileState = useCallback((next: UserProfile) => {
+    profileRef.current = next;
+    setProfile(next);
+  }, []);
 
   // Active speaking room & lesson context
   const [activeTopic, setActiveTopic] = useState('Daily Life');
@@ -104,15 +128,15 @@ export default function App() {
 
   // Modals, auth diagnostics & notifications
   const [assessmentOpen, setAssessmentOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; variant: 'success' | 'error' } | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<ParsedAuthError | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((message: string, variant: 'success' | 'error' = 'success') => {
+    setToast({ message, variant });
     window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3500);
+      setToast((prev) => (prev && prev.message === message ? null : prev));
+    }, variant === 'error' ? 5000 : 3500);
   }, []);
 
   // Prevent browser auto-restoring deep scroll position on mobile PWA open
@@ -184,15 +208,18 @@ export default function App() {
 
     const hydrate = async () => {
       try {
-        const [loadedProfile, loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
-          loadUserProfile(uid, user.displayName),
+        // Ensure parent user profile document exists first before loading/writing subcollections
+        const loadedProfile = await loadUserProfile(uid, user.displayName);
+        if (cancelled) return;
+        updateProfileState(loadedProfile);
+        setActiveTopic(loadedProfile.preferredTopic || 'Daily Life');
+
+        const [loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
           loadSpeakingSessions(uid),
           loadVocabulary(uid),
           loadDailyLogs(uid),
         ]);
         if (cancelled) return;
-        setProfile(loadedProfile);
-        setActiveTopic(loadedProfile.preferredTopic || 'Daily Life');
         setSessions(loadedSessions);
         setVocabList(loadedVocab);
         setDailyLogs(loadedDaily);
@@ -204,7 +231,7 @@ export default function App() {
       } catch (err) {
         console.error('Failed to hydrate learner profile:', err);
         if (!cancelled) {
-          showToast('Could not load cloud progress. Please refresh to retry.');
+          showToast(formatCloudSaveError(err, 'your learning progress'), 'error');
         }
       } finally {
         if (!cancelled) setDataLoading(false);
@@ -215,7 +242,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, showToast]);
+  }, [authReady, user, showToast, updateProfileState]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
@@ -295,47 +322,58 @@ export default function App() {
     >
   ) => {
     try {
-      const updated = await updateProfilePreferences(uid, profile, patch);
-      setProfile(updated);
+      const updated = await updateProfilePreferences(uid, profileRef.current, patch);
+      updateProfileState(updated);
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'preferences'), 'error');
     }
   };
 
   const handleApplyAssessedLevel = async (level: LearningLevel) => {
     const meta = LEARNING_LEVELS.find((l) => l.id === level) || LEARNING_LEVELS[0];
-    const nextLesson = getNextRecommendedLesson(profile.completedLessons || [], level);
-    await handleUpdatePreferences({
-      level,
-      speechSpeed: meta.defaultSpeed,
-      currentLessonId: nextLesson.id,
-    });
-    setActiveLesson(nextLesson);
-    showToast(`Learning level updated to ${meta.shortLabel}.`);
+    const nextLesson = getNextRecommendedLesson(profileRef.current.completedLessons || [], level);
+    try {
+      const updated = await updateProfilePreferences(uid, profileRef.current, {
+        level,
+        speechSpeed: meta.defaultSpeed,
+        currentLessonId: nextLesson.id,
+      });
+      updateProfileState(updated);
+      setActiveLesson(nextLesson);
+      showToast(`Learning level updated to ${meta.shortLabel}.`);
+    } catch (err) {
+      console.error(err);
+      showToast(formatCloudSaveError(err, 'learning level'), 'error');
+    }
   };
 
   const handleRecordMistake = (mistakeCategory: string) => {
     if (!mistakeCategory.trim()) return;
-    void recordCommonMistake(uid, profile, mistakeCategory)
-      .then((updated) => setProfile(updated))
-      .catch(() => {});
+    void recordCommonMistake(uid, profileRef.current, mistakeCategory)
+      .then((updated) => updateProfileState(updated))
+      .catch((err) => {
+        console.error(err);
+        showToast(formatCloudSaveError(err, 'grammar note'), 'error');
+      });
   };
 
   const handleSaveWord = async (vocab: SuggestedVocab) => {
     try {
+      const current = profileRef.current;
       const saved = await saveVocabularyWord(uid, {
         ...vocab,
-        level: profile.level,
+        level: current.level,
       });
       setVocabList((prev) => [saved, ...prev]);
-      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profile, {
+      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, current, {
         minutesDelta: 1,
         sessionsDelta: 0,
         correctionsDelta: 0,
         wordsDelta: 1,
       });
       const routineProf = await addRoutineMinutes(uid, nextProf, 'vocab', 1);
-      setProfile(routineProf);
+      updateProfileState(routineProf);
       setDailyLogs((prev) => {
         const filtered = prev.filter((d) => d.date !== dailyLog.date);
         return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
@@ -343,6 +381,7 @@ export default function App() {
       showToast(`Saved “${saved.word}” to your vocabulary deck.`);
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'vocabulary word'), 'error');
     }
   };
 
@@ -352,6 +391,7 @@ export default function App() {
       setVocabList((prev) => prev.map((w) => (w.id === wordId ? { ...w, mastered } : w)));
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'vocabulary mastery'), 'error');
     }
   };
 
@@ -361,6 +401,7 @@ export default function App() {
       setVocabList((prev) => prev.filter((w) => w.id !== wordId));
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'vocabulary deletion'), 'error');
     }
   };
 
@@ -407,13 +448,13 @@ export default function App() {
       setSessions((prev) => [saved, ...prev]);
 
       const minutes = Math.max(1, Math.round(payload.durationSeconds / 60));
-      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profile, {
+      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profileRef.current, {
         minutesDelta: minutes,
         sessionsDelta: 1,
         correctionsDelta: payload.correctionsCount,
       });
       const routineProf = await addRoutineMinutes(uid, nextProf, 'conversation', minutes);
-      setProfile(routineProf);
+      updateProfileState(routineProf);
       setDailyLogs((prev) => {
         const filtered = prev.filter((d) => d.date !== dailyLog.date);
         return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
@@ -421,6 +462,7 @@ export default function App() {
       showToast('Session saved to Learning History.');
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'speaking session'), 'error');
     }
   };
 
@@ -430,7 +472,7 @@ export default function App() {
       idx >= 0 && idx + 1 < LESSON_CURRICULUM.length ? LESSON_CURRICULUM[idx + 1] : lesson;
 
     try {
-      const updated = await completeLessonRecord(uid, profile, {
+      const updated = await completeLessonRecord(uid, profileRef.current, {
         lessonId: lesson.id,
         nextLessonId: nextLesson.id,
         nextLevel: nextLesson.level,
@@ -442,7 +484,7 @@ export default function App() {
         correctionsDelta: Math.max(1, mistakesDetected.length),
       });
       const routineProf = await addRoutineMinutes(uid, statsProf, 'revision', lesson.estimatedMinutes);
-      setProfile(routineProf);
+      updateProfileState(routineProf);
       setDailyLogs((prev) => {
         const filtered = prev.filter((d) => d.date !== dailyLog.date);
         return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
@@ -450,6 +492,7 @@ export default function App() {
       showToast(`Completed Lesson ${lesson.order}: ${lesson.shortTitle}!`);
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'lesson progress'), 'error');
     }
   };
 
@@ -459,40 +502,114 @@ export default function App() {
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch (err) {
       console.error(err);
+      showToast(formatCloudSaveError(err, 'session deletion'), 'error');
     }
   };
 
-  const handleChallengeCompleted = async (minutes: number, corrections: number) => {
-    const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profile, {
-      minutesDelta: minutes,
-      sessionsDelta: 1,
-      correctionsDelta: corrections,
-      challengeDone: true,
-    });
-    const routineProf = await addRoutineMinutes(uid, nextProf, 'conversation', Math.max(2, minutes));
-    setProfile(routineProf);
-    setDailyLogs((prev) => {
-      const filtered = prev.filter((d) => d.date !== dailyLog.date);
-      return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
-    });
-    showToast('Daily Challenge completed!');
+  const handleChallengeCompleted = async (
+    minutes: number,
+    corrections: number,
+    feedback?: DailyChallengeFeedbackSummary
+  ) => {
+    try {
+      const current = profileRef.current;
+
+      if (feedback) {
+        const saved = await saveSpeakingSession(uid, {
+          mode: 'challenge',
+          topic: feedback.title || 'Daily Challenge',
+          level: current.level,
+          durationSeconds: feedback.durationSeconds,
+          turnCount: 2,
+          summary: `Fluency ${feedback.fluencyScore}/100 · ${feedback.clarityNote || feedback.nextTip}`.slice(0, 990),
+          transcriptPreview: [
+            `Prompt: ${feedback.promptQuestion}`,
+            feedback.heardTranscript ? `You: ${feedback.heardTranscript}` : '',
+            feedback.improvedVersion ? `Polished: ${feedback.improvedVersion}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 3900),
+          correctionsCount: corrections,
+        });
+        setSessions((prev) => [saved, ...prev]);
+      }
+
+      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, current, {
+        minutesDelta: minutes,
+        sessionsDelta: 1,
+        correctionsDelta: corrections,
+        challengeDone: true,
+      });
+      const routineProf = await addRoutineMinutes(uid, nextProf, 'conversation', Math.max(2, minutes));
+      updateProfileState(routineProf);
+      setDailyLogs((prev) => {
+        const filtered = prev.filter((d) => d.date !== dailyLog.date);
+        return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
+      });
+      showToast('Daily Challenge & speaking feedback saved!');
+    } catch (err) {
+      console.error(err);
+      const message = formatCloudSaveError(err, 'daily challenge progress');
+      showToast(message, 'error');
+      throw new Error(message);
+    }
   };
 
   const handleMicroPracticeDone = async (
     category: 'grammar' | 'pronunciation',
-    corrections = 1
+    corrections = 1,
+    pronunciationFeedback?: PronunciationFeedbackSummary
   ) => {
-    const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, profile, {
-      minutesDelta: 2,
-      sessionsDelta: 0,
-      correctionsDelta: corrections,
-    });
-    const routineProf = await addRoutineMinutes(uid, nextProf, category, 2);
-    setProfile(routineProf);
-    setDailyLogs((prev) => {
-      const filtered = prev.filter((d) => d.date !== dailyLog.date);
-      return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
-    });
+    try {
+      const current = profileRef.current;
+
+      if (category === 'pronunciation' && pronunciationFeedback) {
+        const saved = await saveSpeakingSession(uid, {
+          mode: 'pronunciation',
+          topic: `Pronunciation: ${pronunciationFeedback.targetText}`.slice(0, 80),
+          level: current.level,
+          durationSeconds: 30,
+          turnCount: 2,
+          summary: `Clarity ${pronunciationFeedback.clarityScore}% · ${pronunciationFeedback.overallFeedback}`.slice(
+            0,
+            990
+          ),
+          transcriptPreview: [
+            `Target: ${pronunciationFeedback.targetText}`,
+            pronunciationFeedback.heardText ? `Heard: ${pronunciationFeedback.heardText}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+            .slice(0, 3900),
+          correctionsCount: corrections,
+        });
+        setSessions((prev) => [saved, ...prev]);
+      }
+
+      const { profile: nextProf, dailyLog } = await recordPracticeStats(uid, current, {
+        minutesDelta: 2,
+        sessionsDelta: category === 'pronunciation' ? 1 : 0,
+        correctionsDelta: corrections,
+      });
+      const routineProf = await addRoutineMinutes(uid, nextProf, category, 2);
+      updateProfileState(routineProf);
+      setDailyLogs((prev) => {
+        const filtered = prev.filter((d) => d.date !== dailyLog.date);
+        return [...filtered, dailyLog].sort((a, b) => a.date.localeCompare(b.date));
+      });
+      showToast(
+        category === 'grammar' ? 'Grammar progress saved.' : 'Pronunciation feedback saved.'
+      );
+    } catch (err) {
+      console.error(err);
+      const message = formatCloudSaveError(
+        err,
+        category === 'grammar' ? 'grammar progress' : 'pronunciation progress'
+      );
+      showToast(message, 'error');
+      throw new Error(message);
+    }
   };
 
   const openLesson = (lesson: LessonUnit) => {
@@ -800,7 +917,7 @@ export default function App() {
           {section === 'pronunciation' && (
             <PronunciationView
               profile={profile}
-              onPracticeCompleted={() => handleMicroPracticeDone('pronunciation', 1)}
+              onPracticeCompleted={(fb) => handleMicroPracticeDone('pronunciation', 1, fb)}
             />
           )}
 
@@ -879,14 +996,22 @@ export default function App() {
         onApplyLevel={(lvl) => void handleApplyAssessedLevel(lvl)}
       />
 
-      {/* Non-intrusive Save Toast */}
+      {/* Non-intrusive Save / Error Toast */}
       {toast && (
         <div
-          role="status"
-          className="fixed bottom-20 md:bottom-6 right-4 z-50 rounded-xl bg-slate-900 dark:bg-teal-600 text-white px-4 py-2.5 text-xs font-medium shadow-lg flex items-center gap-2"
+          role={toast.variant === 'error' ? 'alert' : 'status'}
+          className={`fixed bottom-20 md:bottom-6 right-4 z-50 rounded-xl px-4 py-2.5 text-xs font-medium shadow-lg flex items-center gap-2 max-w-sm ${
+            toast.variant === 'error'
+              ? 'bg-rose-700 text-white'
+              : 'bg-slate-900 dark:bg-teal-600 text-white'
+          }`}
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast}</span>
+          {toast.variant === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 

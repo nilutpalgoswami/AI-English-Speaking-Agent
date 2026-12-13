@@ -9,9 +9,16 @@ import { PronunciationFeedback, UserProfile } from '../types';
 import { safeApiFetch } from '../utils/apiClient';
 import { blobToBase64, speakTextWithTTS } from '../utils/audioUtils';
 
+export interface PronunciationFeedbackSummary {
+  targetText: string;
+  heardText: string;
+  clarityScore: number;
+  overallFeedback: string;
+}
+
 interface PronunciationViewProps {
   profile: UserProfile;
-  onPracticeCompleted: () => Promise<void>;
+  onPracticeCompleted: (feedback?: PronunciationFeedbackSummary) => Promise<void>;
 }
 
 export const PronunciationView: React.FC<PronunciationViewProps> = ({
@@ -112,7 +119,12 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
             throw new Error('Could not evaluate pronunciation.');
           }
           setFeedback(data);
-          await onPracticeCompleted();
+          await onPracticeCompleted({
+            targetText,
+            heardText: data.heardText || '',
+            clarityScore: data.clarityScore,
+            overallFeedback: data.overallFeedback || '',
+          });
         } catch (err) {
           setError(err instanceof Error ? err.message : 'Pronunciation evaluation failed.');
         } finally {

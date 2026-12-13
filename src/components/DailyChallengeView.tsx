@@ -17,9 +17,24 @@ import { getTodayDateString } from '../services/storageService';
 import { safeApiFetch } from '../utils/apiClient';
 import { blobToBase64, speakTextWithTTS } from '../utils/audioUtils';
 
+export interface DailyChallengeFeedbackSummary {
+  title: string;
+  promptQuestion: string;
+  durationSeconds: number;
+  heardTranscript: string;
+  improvedVersion: string;
+  fluencyScore: number;
+  clarityNote: string;
+  nextTip: string;
+}
+
 interface DailyChallengeViewProps {
   profile: UserProfile;
-  onChallengeCompleted: (minutes: number, corrections: number) => Promise<void>;
+  onChallengeCompleted: (
+    minutes: number,
+    corrections: number,
+    feedback?: DailyChallengeFeedbackSummary
+  ) => Promise<void>;
   onDiscussInRoom: (prompt: string) => void;
 }
 
@@ -109,7 +124,20 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
         throw new Error('Could not evaluate your spoken response.');
       }
       setEvaluation(data);
-      await onChallengeCompleted(Math.max(1, Math.ceil(recordSeconds / 60)), data.grammarNotes.length);
+      await onChallengeCompleted(
+        Math.max(1, Math.ceil(recordSeconds / 60)),
+        data.grammarNotes.length,
+        {
+          title: challenge.title,
+          promptQuestion: challenge.promptQuestion,
+          durationSeconds: Math.max(5, recordSeconds),
+          heardTranscript: data.heardTranscript || '',
+          improvedVersion: data.improvedVersion || '',
+          fluencyScore: data.fluencyScore,
+          clarityNote: data.clarityNote || '',
+          nextTip: data.nextTip || '',
+        }
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Evaluation failed.');
     } finally {

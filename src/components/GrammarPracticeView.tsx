@@ -67,7 +67,12 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
     if (Object.keys(next).length === questions.length && !recordedBatch) {
       setRecordedBatch(true);
       const correctCount = questions.filter((item) => next[item.id] === item.correctAnswer).length;
-      await onPracticeCompleted(Math.max(1, correctCount));
+      try {
+        await onPracticeCompleted(Math.max(1, correctCount));
+      } catch (err) {
+        setRecordedBatch(false);
+        setError(err instanceof Error ? err.message : 'Could not save grammar progress.');
+      }
     }
   };
 

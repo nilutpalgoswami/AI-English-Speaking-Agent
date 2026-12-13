@@ -7,13 +7,14 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   DailyProgressRecord,
   LearningLevel,
@@ -25,6 +26,9 @@ import {
 } from '../types';
 
 export type RoutineCategory = 'vocab' | 'grammar' | 'conversation' | 'pronunciation' | 'revision';
+
+const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_DATE_ID_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 
 export function getTodayDateString(): string {
   const now = new Date();
@@ -41,6 +45,32 @@ export function getYesterdayDateString(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function toSafeInt(value: unknown, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.min(max, Math.max(min, Math.trunc(Math.round(num))));
+}
+
+function assertAuthenticatedUid(uid: string, operationType: OperationType, path: string): string {
+  const currentUser = auth.currentUser;
+  const activeUid = currentUser?.uid?.trim() || '';
+  if (!activeUid) {
+    handleFirestoreError(
+      new Error('You must be signed in to access or save learning progress.'),
+      operationType,
+      path
+    );
+  }
+  if (uid !== activeUid || !SAFE_ID_REGEX.test(activeUid)) {
+    handleFirestoreError(
+      new Error('Authenticated account mismatch. Please sign in again to save progress.'),
+      operationType,
+      path
+    );
+  }
+  return activeUid;
 }
 
 export function createDefaultProfile(userId: string, displayName = 'Learner'): UserProfile {
@@ -99,10 +129,10 @@ function hydrateProfile(raw: Partial<UserProfile> | null, userId: string, displa
     preferredVoice: (raw.preferredVoice || base.preferredVoice).slice(0, 40) || 'Zephyr',
     speechSpeed: Math.min(1.3, Math.max(0.75, Number(raw.speechSpeed) || base.speechSpeed)),
     assameseHelp: typeof raw.assameseHelp === 'boolean' ? raw.assameseHelp : true,
-    streakDays: Math.min(10000, Math.max(0, Math.round(Number(raw.streakDays) || 0))),
-    totalMinutes: Math.min(1000000, Math.max(0, Math.round(Number(raw.totalMinutes) || 0))),
-    totalSessions: Math.min(100000, Math.max(0, Math.round(Number(raw.totalSessions) || 0))),
-    totalCorrectionsLearned: Math.min(100000, Math.max(0, Math.round(Number(raw.totalCorrectionsLearned) || 0))),
+    streakDays: toSafeInt(raw.streakDays, 0, 10000),
+    totalMinutes: toSafeInt(raw.totalMinutes, 0, 1000000),
+    totalSessions: toSafeInt(raw.totalSessions, 0, 100000),
+    totalCorrectionsLearned: toSafeInt(raw.totalCorrectionsLearned, 0, 100000),
     lastPracticeDate: typeof raw.lastPracticeDate === 'string' ? raw.lastPracticeDate.slice(0, 16) : '',
     dailyChallengeDate: typeof raw.dailyChallengeDate === 'string' ? raw.dailyChallengeDate.slice(0, 16) : '',
     dailyChallengeCompleted: Boolean(raw.dailyChallengeCompleted),
@@ -113,14 +143,41 @@ function hydrateProfile(raw: Partial<UserProfile> | null, userId: string, displa
         : 'l0-1',
     commonMistakes: sanitizeStringArray(raw.commonMistakes, 20, 60),
     dailyRoutineDate: typeof raw.dailyRoutineDate === 'string' ? raw.dailyRoutineDate.slice(0, 16) : '',
-    dailyRoutineVocabMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineVocabMin) || 0))),
-    dailyRoutineGrammarMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineGrammarMin) || 0))),
-    dailyRoutineSpeakMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineSpeakMin) || 0))),
-    dailyRoutinePronunciationMin: Math.min(
-      1440,
-      Math.max(0, Math.round(Number(raw.dailyRoutinePronunciationMin) || 0))
-    ),
-    dailyRoutineRevisionMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineRevisionMin) || 0))),
+    dailyRoutineVocabMin: toSafeInt(raw.dailyRoutineVocabMin, 0, 1440),
+    dailyRoutineGrammarMin: toSafeInt(raw.dailyRoutineGrammarMin, 0, 1440),
+    dailyRoutineSpeakMin: toSafeInt(raw.dailyRoutineSpeakMin, 0, 1440),
+    dailyRoutinePronunciationMin: toSafeInt(raw.dailyRoutinePronunciationMin, 0, 1440),
+    dailyRoutineRevisionMin: toSafeInt(raw.dailyRoutineRevisionMin, 0, 1440),
+  };
+}
+
+function buildNewProfileDocument(profile: UserProfile) {
+  return {
+    userId: profile.userId,
+    displayName: profile.displayName,
+    level: profile.level,
+    preferredTopic: profile.preferredTopic,
+    preferredVoice: profile.preferredVoice,
+    speechSpeed: profile.speechSpeed,
+    assameseHelp: profile.assameseHelp,
+    streakDays: toSafeInt(profile.streakDays, 0, 10000),
+    totalMinutes: toSafeInt(profile.totalMinutes, 0, 1000000),
+    totalSessions: toSafeInt(profile.totalSessions, 0, 100000),
+    totalCorrectionsLearned: toSafeInt(profile.totalCorrectionsLearned, 0, 100000),
+    lastPracticeDate: profile.lastPracticeDate.slice(0, 16),
+    dailyChallengeDate: profile.dailyChallengeDate.slice(0, 16),
+    dailyChallengeCompleted: Boolean(profile.dailyChallengeCompleted),
+    completedLessons: sanitizeStringArray(profile.completedLessons, 50, 32),
+    currentLessonId: (profile.currentLessonId || 'l0-1').slice(0, 32),
+    commonMistakes: sanitizeStringArray(profile.commonMistakes, 20, 60),
+    dailyRoutineDate: (profile.dailyRoutineDate || '').slice(0, 16),
+    dailyRoutineVocabMin: toSafeInt(profile.dailyRoutineVocabMin, 0, 1440),
+    dailyRoutineGrammarMin: toSafeInt(profile.dailyRoutineGrammarMin, 0, 1440),
+    dailyRoutineSpeakMin: toSafeInt(profile.dailyRoutineSpeakMin, 0, 1440),
+    dailyRoutinePronunciationMin: toSafeInt(profile.dailyRoutinePronunciationMin, 0, 1440),
+    dailyRoutineRevisionMin: toSafeInt(profile.dailyRoutineRevisionMin, 0, 1440),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   };
 }
 
@@ -138,49 +195,48 @@ function toMs(value: unknown): number {
   return Date.now();
 }
 
+/**
+ * Guarantees `users/{uid}` exists before updating profile fields or creating
+ * subcollection records (`dailyLogs`, `sessions`, `vocabulary`) whose security
+ * rules verify `exists(/databases/$(database)/documents/users/$(userId))`.
+ */
+async function ensureUserProfileDoc(uid: string, fallback?: UserProfile): Promise<void> {
+  const ref = doc(db, 'users', uid);
+  const snap = await getDoc(ref);
+  if (snap.exists()) return;
+
+  const base = hydrateProfile(
+    fallback || null,
+    uid,
+    fallback?.displayName || auth.currentUser?.displayName || 'Learner'
+  );
+  await setDoc(ref, buildNewProfileDocument(base));
+}
+
 // ---------- Profile (Firestore Only — Authenticated Users) ----------
 export async function loadUserProfile(uid: string, displayName?: string | null): Promise<UserProfile> {
   const path = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.GET, path);
+  const ref = doc(db, 'users', verifiedUid);
+
+  let snap;
   try {
-    const ref = doc(db, 'users', uid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as Partial<UserProfile>;
-      return hydrateProfile(data, uid, displayName);
-    }
-
-    const fresh = createDefaultProfile(uid, displayName || 'Learner');
-
-    await setDoc(ref, {
-      userId: fresh.userId,
-      displayName: fresh.displayName,
-      level: fresh.level,
-      preferredTopic: fresh.preferredTopic,
-      preferredVoice: fresh.preferredVoice,
-      speechSpeed: fresh.speechSpeed,
-      assameseHelp: fresh.assameseHelp,
-      streakDays: fresh.streakDays,
-      totalMinutes: fresh.totalMinutes,
-      totalSessions: fresh.totalSessions,
-      totalCorrectionsLearned: fresh.totalCorrectionsLearned,
-      lastPracticeDate: fresh.lastPracticeDate,
-      dailyChallengeDate: fresh.dailyChallengeDate,
-      dailyChallengeCompleted: fresh.dailyChallengeCompleted,
-      completedLessons: fresh.completedLessons,
-      currentLessonId: fresh.currentLessonId,
-      commonMistakes: fresh.commonMistakes,
-      dailyRoutineDate: fresh.dailyRoutineDate,
-      dailyRoutineVocabMin: fresh.dailyRoutineVocabMin,
-      dailyRoutineGrammarMin: fresh.dailyRoutineGrammarMin,
-      dailyRoutineSpeakMin: fresh.dailyRoutineSpeakMin,
-      dailyRoutinePronunciationMin: fresh.dailyRoutinePronunciationMin,
-      dailyRoutineRevisionMin: fresh.dailyRoutineRevisionMin,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return fresh;
+    snap = await getDoc(ref);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (snap.exists()) {
+    const data = snap.data() as Partial<UserProfile>;
+    return hydrateProfile(data, verifiedUid, displayName);
+  }
+
+  const fresh = createDefaultProfile(verifiedUid, displayName || auth.currentUser?.displayName || 'Learner');
+  try {
+    await setDoc(ref, buildNewProfileDocument(fresh));
+    return fresh;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -194,20 +250,24 @@ export async function updateProfilePreferences(
     >
   >
 ): Promise<UserProfile> {
+  const path = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
+
   const next: UserProfile = {
     ...current,
     ...patch,
+    userId: verifiedUid,
     displayName: (patch.displayName ?? current.displayName).slice(0, 80) || 'Learner',
     level: patch.level ? normalizeLevel(patch.level) : current.level,
     preferredTopic: (patch.preferredTopic ?? current.preferredTopic).slice(0, 60) || 'Daily Life',
     preferredVoice: (patch.preferredVoice ?? current.preferredVoice).slice(0, 40) || 'Zephyr',
-    speechSpeed: Math.min(1.3, Math.max(0.75, patch.speechSpeed ?? current.speechSpeed)),
+    speechSpeed: Math.min(1.3, Math.max(0.75, Number(patch.speechSpeed ?? current.speechSpeed) || 0.85)),
     currentLessonId: (patch.currentLessonId ?? current.currentLessonId).slice(0, 32) || 'l0-1',
   };
 
-  const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    await ensureUserProfileDoc(verifiedUid, next);
+    await updateDoc(doc(db, 'users', verifiedUid), {
       displayName: next.displayName,
       level: next.level,
       preferredTopic: next.preferredTopic,
@@ -233,6 +293,9 @@ export async function completeLessonRecord(
     mistakesDetected?: string[];
   }
 ): Promise<UserProfile> {
+  const path = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
+
   const completedLessons = sanitizeStringArray(
     [...(current.completedLessons || []), payload.lessonId],
     50,
@@ -246,15 +309,16 @@ export async function completeLessonRecord(
 
   const nextProfile: UserProfile = {
     ...current,
+    userId: verifiedUid,
     level: payload.nextLevel ? normalizeLevel(payload.nextLevel) : current.level,
     completedLessons,
     currentLessonId: payload.nextLessonId.slice(0, 32) || current.currentLessonId,
     commonMistakes,
   };
 
-  const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    await ensureUserProfileDoc(verifiedUid, nextProfile);
+    await updateDoc(doc(db, 'users', verifiedUid), {
       level: nextProfile.level,
       completedLessons: nextProfile.completedLessons,
       currentLessonId: nextProfile.currentLessonId,
@@ -275,15 +339,19 @@ export async function recordCommonMistake(
   const clean = mistakeCategory.trim().slice(0, 60);
   if (!clean) return current;
 
+  const path = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
+
   const commonMistakes = sanitizeStringArray([clean, ...(current.commonMistakes || [])], 20, 60);
   const nextProfile: UserProfile = {
     ...current,
+    userId: verifiedUid,
     commonMistakes,
   };
 
-  const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    await ensureUserProfileDoc(verifiedUid, nextProfile);
+    await updateDoc(doc(db, 'users', verifiedUid), {
       commonMistakes: nextProfile.commonMistakes,
       updatedAt: serverTimestamp(),
     });
@@ -299,38 +367,48 @@ export async function addRoutineMinutes(
   category: RoutineCategory,
   minutes: number
 ): Promise<UserProfile> {
+  const path = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
+
   const today = getTodayDateString();
   const isSameDay = current.dailyRoutineDate === today;
-  const delta = Math.max(1, Math.round(minutes));
+  const delta = toSafeInt(minutes, 1, 1440);
 
   const nextProfile: UserProfile = {
     ...current,
+    userId: verifiedUid,
     dailyRoutineDate: today,
-    dailyRoutineVocabMin: Math.min(
-      1440,
-      (isSameDay ? current.dailyRoutineVocabMin : 0) + (category === 'vocab' ? delta : 0)
+    dailyRoutineVocabMin: toSafeInt(
+      (isSameDay ? toSafeInt(current.dailyRoutineVocabMin, 0, 1440) : 0) + (category === 'vocab' ? delta : 0),
+      0,
+      1440
     ),
-    dailyRoutineGrammarMin: Math.min(
-      1440,
-      (isSameDay ? current.dailyRoutineGrammarMin : 0) + (category === 'grammar' ? delta : 0)
+    dailyRoutineGrammarMin: toSafeInt(
+      (isSameDay ? toSafeInt(current.dailyRoutineGrammarMin, 0, 1440) : 0) + (category === 'grammar' ? delta : 0),
+      0,
+      1440
     ),
-    dailyRoutineSpeakMin: Math.min(
-      1440,
-      (isSameDay ? current.dailyRoutineSpeakMin : 0) + (category === 'conversation' ? delta : 0)
+    dailyRoutineSpeakMin: toSafeInt(
+      (isSameDay ? toSafeInt(current.dailyRoutineSpeakMin, 0, 1440) : 0) + (category === 'conversation' ? delta : 0),
+      0,
+      1440
     ),
-    dailyRoutinePronunciationMin: Math.min(
-      1440,
-      (isSameDay ? current.dailyRoutinePronunciationMin : 0) + (category === 'pronunciation' ? delta : 0)
+    dailyRoutinePronunciationMin: toSafeInt(
+      (isSameDay ? toSafeInt(current.dailyRoutinePronunciationMin, 0, 1440) : 0) +
+        (category === 'pronunciation' ? delta : 0),
+      0,
+      1440
     ),
-    dailyRoutineRevisionMin: Math.min(
-      1440,
-      (isSameDay ? current.dailyRoutineRevisionMin : 0) + (category === 'revision' ? delta : 0)
+    dailyRoutineRevisionMin: toSafeInt(
+      (isSameDay ? toSafeInt(current.dailyRoutineRevisionMin, 0, 1440) : 0) + (category === 'revision' ? delta : 0),
+      0,
+      1440
     ),
   };
 
-  const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    await ensureUserProfileDoc(verifiedUid, nextProfile);
+    await updateDoc(doc(db, 'users', verifiedUid), {
       dailyRoutineDate: nextProfile.dailyRoutineDate,
       dailyRoutineVocabMin: nextProfile.dailyRoutineVocabMin,
       dailyRoutineGrammarMin: nextProfile.dailyRoutineGrammarMin,
@@ -358,26 +436,39 @@ export async function recordPracticeStats(
   }
 ): Promise<{ profile: UserProfile; dailyLog: DailyProgressRecord }> {
   const today = getTodayDateString();
+  if (!SAFE_DATE_ID_REGEX.test(today)) {
+    handleFirestoreError(new Error(`Invalid daily log date ID: ${today}`), OperationType.WRITE, `users/${uid}/dailyLogs/${today}`);
+  }
+
+  const profilePath = `users/${uid}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, profilePath);
   const yesterday = getYesterdayDateString();
 
-  let nextStreak = current.streakDays;
+  const safeMinutesDelta = toSafeInt(delta.minutesDelta, 0, 1440);
+  const safeSessionsDelta = toSafeInt(delta.sessionsDelta, 0, 200);
+  const safeCorrectionsDelta = toSafeInt(delta.correctionsDelta, 0, 500);
+  const safeWordsDelta = toSafeInt(delta.wordsDelta ?? 0, 0, 200);
+
+  let nextStreak = toSafeInt(current.streakDays, 0, 10000);
   if (current.lastPracticeDate === today) {
-    nextStreak = Math.max(1, current.streakDays);
+    nextStreak = Math.max(1, nextStreak);
   } else if (current.lastPracticeDate === yesterday) {
-    nextStreak = current.streakDays + 1;
+    nextStreak = nextStreak + 1;
   } else {
     nextStreak = 1;
   }
 
   const nextProfile: UserProfile = {
     ...current,
+    userId: verifiedUid,
     level: delta.recommendedLevel ? normalizeLevel(delta.recommendedLevel) : current.level,
-    streakDays: Math.min(10000, nextStreak),
-    totalMinutes: Math.min(1000000, current.totalMinutes + Math.max(0, Math.round(delta.minutesDelta))),
-    totalSessions: Math.min(100000, current.totalSessions + Math.max(0, Math.round(delta.sessionsDelta))),
-    totalCorrectionsLearned: Math.min(
-      100000,
-      current.totalCorrectionsLearned + Math.max(0, Math.round(delta.correctionsDelta))
+    streakDays: toSafeInt(nextStreak, 0, 10000),
+    totalMinutes: toSafeInt(toSafeInt(current.totalMinutes, 0, 1000000) + safeMinutesDelta, 0, 1000000),
+    totalSessions: toSafeInt(toSafeInt(current.totalSessions, 0, 100000) + safeSessionsDelta, 0, 100000),
+    totalCorrectionsLearned: toSafeInt(
+      toSafeInt(current.totalCorrectionsLearned, 0, 100000) + safeCorrectionsDelta,
+      0,
+      100000
     ),
     lastPracticeDate: today,
     dailyChallengeDate: delta.challengeDone ? today : current.dailyChallengeDate,
@@ -388,9 +479,9 @@ export async function recordPracticeStats(
         : false,
   };
 
-  const profilePath = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    await ensureUserProfileDoc(verifiedUid, nextProfile);
+    await updateDoc(doc(db, 'users', verifiedUid), {
       level: nextProfile.level,
       streakDays: nextProfile.streakDays,
       totalMinutes: nextProfile.totalMinutes,
@@ -405,60 +496,70 @@ export async function recordPracticeStats(
     handleFirestoreError(error, OperationType.UPDATE, profilePath);
   }
 
-  const dailyPath = `users/${uid}/dailyLogs/${today}`;
+  const dailyPath = `users/${verifiedUid}/dailyLogs/${today}`;
+  let currentOp: OperationType = OperationType.GET;
+
   try {
-    const dailyRef = doc(db, 'users', uid, 'dailyLogs', today);
-    const snap = await getDoc(dailyRef);
-    const existing = snap.exists()
-      ? (snap.data() as DailyProgressRecord)
-      : {
+    const dailyRef = doc(db, 'users', verifiedUid, 'dailyLogs', today);
+    const nextLog = await runTransaction(db, async (tx) => {
+      currentOp = OperationType.GET;
+      const snap = await tx.get(dailyRef);
+
+      const existing = snap.exists() ? (snap.data() as Partial<DailyProgressRecord>) : null;
+      const computedLog: DailyProgressRecord = {
+        date: today,
+        minutesPracticed: toSafeInt(toSafeInt(existing?.minutesPracticed, 0, 1440) + safeMinutesDelta, 0, 1440),
+        sessionsCompleted: toSafeInt(toSafeInt(existing?.sessionsCompleted, 0, 200) + safeSessionsDelta, 0, 200),
+        correctionsReviewed: toSafeInt(
+          toSafeInt(existing?.correctionsReviewed, 0, 500) + safeCorrectionsDelta,
+          0,
+          500
+        ),
+        wordsLearned: toSafeInt(toSafeInt(existing?.wordsLearned, 0, 200) + safeWordsDelta, 0, 200),
+        challengeDone: Boolean(existing?.challengeDone) || Boolean(delta.challengeDone),
+      };
+
+      if (snap.exists()) {
+        currentOp = OperationType.UPDATE;
+        tx.update(dailyRef, {
+          minutesPracticed: computedLog.minutesPracticed,
+          sessionsCompleted: computedLog.sessionsCompleted,
+          correctionsReviewed: computedLog.correctionsReviewed,
+          wordsLearned: computedLog.wordsLearned,
+          challengeDone: computedLog.challengeDone,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        currentOp = OperationType.CREATE;
+        tx.set(dailyRef, {
+          userId: verifiedUid,
           date: today,
-          minutesPracticed: 0,
-          sessionsCompleted: 0,
-          correctionsReviewed: 0,
-          wordsLearned: 0,
-          challengeDone: false,
-        };
+          minutesPracticed: computedLog.minutesPracticed,
+          sessionsCompleted: computedLog.sessionsCompleted,
+          correctionsReviewed: computedLog.correctionsReviewed,
+          wordsLearned: computedLog.wordsLearned,
+          challengeDone: computedLog.challengeDone,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
-    const nextLog: DailyProgressRecord = {
-      date: today,
-      minutesPracticed: Math.min(1440, existing.minutesPracticed + Math.max(0, Math.round(delta.minutesDelta))),
-      sessionsCompleted: Math.min(200, existing.sessionsCompleted + Math.max(0, Math.round(delta.sessionsDelta))),
-      correctionsReviewed: Math.min(500, existing.correctionsReviewed + Math.max(0, Math.round(delta.correctionsDelta))),
-      wordsLearned: Math.min(200, existing.wordsLearned + Math.max(0, Math.round(delta.wordsDelta || 0))),
-      challengeDone: existing.challengeDone || Boolean(delta.challengeDone),
-    };
-
-    if (snap.exists()) {
-      await updateDoc(dailyRef, {
-        minutesPracticed: nextLog.minutesPracticed,
-        sessionsCompleted: nextLog.sessionsCompleted,
-        correctionsReviewed: nextLog.correctionsReviewed,
-        wordsLearned: nextLog.wordsLearned,
-        challengeDone: nextLog.challengeDone,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(dailyRef, {
-        userId: uid,
-        ...nextLog,
-        updatedAt: serverTimestamp(),
-      });
-    }
+      return computedLog;
+    });
 
     return { profile: nextProfile, dailyLog: nextLog };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, dailyPath);
+    handleFirestoreError(error, currentOp, dailyPath);
   }
 }
 
 // ---------- Sessions (Learning History) ----------
 export async function loadSpeakingSessions(uid: string): Promise<SpeakingSessionRecord[]> {
   const path = `users/${uid}/sessions`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.LIST, path);
   try {
     const q = query(
-      collection(db, 'users', uid, 'sessions'),
-      where('userId', '==', uid),
+      collection(db, 'users', verifiedUid, 'sessions'),
+      where('userId', '==', verifiedUid),
       orderBy('createdAt', 'desc'),
       limit(30)
     );
@@ -467,16 +568,16 @@ export async function loadSpeakingSessions(uid: string): Promise<SpeakingSession
       const data = d.data();
       return {
         id: d.id,
-        userId: String(data.userId || uid),
+        userId: String(data.userId || verifiedUid),
         mode: (data.mode as SessionMode) || 'conversation',
         topic: String(data.topic || 'Daily Life'),
         level: normalizeLevel(String(data.level || 'level0')),
-        durationSeconds: Number(data.durationSeconds || 0),
-        turnCount: Number(data.turnCount || 0),
+        durationSeconds: toSafeInt(data.durationSeconds, 0, 14400),
+        turnCount: toSafeInt(data.turnCount, 0, 500),
         summary: String(data.summary || ''),
         recommendedLevel: data.recommendedLevel ? String(data.recommendedLevel) : undefined,
         transcriptPreview: String(data.transcriptPreview || ''),
-        correctionsCount: Number(data.correctionsCount || 0),
+        correctionsCount: toSafeInt(data.correctionsCount, 0, 200),
         createdAtMs: toMs(data.createdAt),
       };
     });
@@ -490,25 +591,28 @@ export async function saveSpeakingSession(
   input: Omit<SpeakingSessionRecord, 'id' | 'userId' | 'createdAtMs'>
 ): Promise<SpeakingSessionRecord> {
   const id = makeDocId('sess');
+  const path = `users/${uid}/sessions/${id}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.CREATE, path);
+
   const record: SpeakingSessionRecord = {
     id,
-    userId: uid,
+    userId: verifiedUid,
     mode: input.mode,
-    topic: input.topic.slice(0, 80) || 'Daily Life',
+    topic: input.topic.trim().slice(0, 80) || 'Daily Life',
     level: normalizeLevel(input.level),
-    durationSeconds: Math.min(14400, Math.max(0, Math.round(input.durationSeconds))),
-    turnCount: Math.min(500, Math.max(0, Math.round(input.turnCount))),
-    summary: (input.summary || 'Spoken English practice session.').slice(0, 1000),
+    durationSeconds: toSafeInt(input.durationSeconds, 0, 14400),
+    turnCount: toSafeInt(input.turnCount, 0, 500),
+    summary: (input.summary || 'Spoken English practice session.').trim().slice(0, 1000) || 'Spoken English practice session.',
     ...(input.recommendedLevel ? { recommendedLevel: input.recommendedLevel.slice(0, 32) } : {}),
     transcriptPreview: (input.transcriptPreview || '').slice(0, 4000),
-    correctionsCount: Math.min(200, Math.max(0, Math.round(input.correctionsCount))),
+    correctionsCount: toSafeInt(input.correctionsCount, 0, 200),
     createdAtMs: Date.now(),
   };
 
-  const path = `users/${uid}/sessions/${id}`;
   try {
+    await ensureUserProfileDoc(verifiedUid);
     const payload: Record<string, unknown> = {
-      userId: uid,
+      userId: verifiedUid,
       mode: record.mode,
       topic: record.topic,
       level: record.level,
@@ -522,7 +626,7 @@ export async function saveSpeakingSession(
     if (record.recommendedLevel) {
       payload.recommendedLevel = record.recommendedLevel;
     }
-    await setDoc(doc(db, 'users', uid, 'sessions', id), payload);
+    await setDoc(doc(db, 'users', verifiedUid, 'sessions', id), payload);
     return record;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -531,8 +635,9 @@ export async function saveSpeakingSession(
 
 export async function deleteSpeakingSession(uid: string, sessionId: string): Promise<void> {
   const path = `users/${uid}/sessions/${sessionId}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.DELETE, path);
   try {
-    await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
+    await deleteDoc(doc(db, 'users', verifiedUid, 'sessions', sessionId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -541,10 +646,11 @@ export async function deleteSpeakingSession(uid: string, sessionId: string): Pro
 // ---------- Vocabulary ----------
 export async function loadVocabulary(uid: string): Promise<VocabularyItem[]> {
   const path = `users/${uid}/vocabulary`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.LIST, path);
   try {
     const q = query(
-      collection(db, 'users', uid, 'vocabulary'),
-      where('userId', '==', uid),
+      collection(db, 'users', verifiedUid, 'vocabulary'),
+      where('userId', '==', verifiedUid),
       orderBy('createdAt', 'desc'),
       limit(80)
     );
@@ -553,7 +659,7 @@ export async function loadVocabulary(uid: string): Promise<VocabularyItem[]> {
       const data = d.data();
       return {
         id: d.id,
-        userId: String(data.userId || uid),
+        userId: String(data.userId || verifiedUid),
         word: String(data.word || ''),
         phonetic: String(data.phonetic || ''),
         meaning: String(data.meaning || ''),
@@ -574,23 +680,26 @@ export async function saveVocabularyWord(
   input: Omit<VocabularyItem, 'id' | 'userId' | 'createdAtMs' | 'mastered'>
 ): Promise<VocabularyItem> {
   const id = makeDocId('word');
+  const path = `users/${uid}/vocabulary/${id}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.CREATE, path);
+
   const item: VocabularyItem = {
     id,
-    userId: uid,
+    userId: verifiedUid,
     word: input.word.trim().slice(0, 80) || 'Expression',
     phonetic: (input.phonetic || '').trim().slice(0, 80),
     meaning: input.meaning.trim().slice(0, 400) || 'Useful English expression',
     assameseMeaning: (input.assameseMeaning || '').trim().slice(0, 300),
-    example: input.example.trim().slice(0, 400) || input.word.trim().slice(0, 80),
+    example: input.example.trim().slice(0, 400) || input.word.trim().slice(0, 80) || 'Example sentence.',
     level: normalizeLevel(input.level),
     mastered: false,
     createdAtMs: Date.now(),
   };
 
-  const path = `users/${uid}/vocabulary/${id}`;
   try {
-    await setDoc(doc(db, 'users', uid, 'vocabulary', id), {
-      userId: uid,
+    await ensureUserProfileDoc(verifiedUid);
+    await setDoc(doc(db, 'users', verifiedUid, 'vocabulary', id), {
+      userId: verifiedUid,
       word: item.word,
       phonetic: item.phonetic,
       meaning: item.meaning,
@@ -613,9 +722,11 @@ export async function toggleVocabularyMastered(
   mastered: boolean
 ): Promise<void> {
   const path = `users/${uid}/vocabulary/${wordId}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.UPDATE, path);
   try {
-    await updateDoc(doc(db, 'users', uid, 'vocabulary', wordId), {
-      mastered,
+    await ensureUserProfileDoc(verifiedUid);
+    await updateDoc(doc(db, 'users', verifiedUid, 'vocabulary', wordId), {
+      mastered: Boolean(mastered),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -625,8 +736,9 @@ export async function toggleVocabularyMastered(
 
 export async function deleteVocabularyWord(uid: string, wordId: string): Promise<void> {
   const path = `users/${uid}/vocabulary/${wordId}`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.DELETE, path);
   try {
-    await deleteDoc(doc(db, 'users', uid, 'vocabulary', wordId));
+    await deleteDoc(doc(db, 'users', verifiedUid, 'vocabulary', wordId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -635,10 +747,11 @@ export async function deleteVocabularyWord(uid: string, wordId: string): Promise
 // ---------- Daily Logs ----------
 export async function loadDailyLogs(uid: string): Promise<DailyProgressRecord[]> {
   const path = `users/${uid}/dailyLogs`;
+  const verifiedUid = assertAuthenticatedUid(uid, OperationType.LIST, path);
   try {
     const q = query(
-      collection(db, 'users', uid, 'dailyLogs'),
-      where('userId', '==', uid),
+      collection(db, 'users', verifiedUid, 'dailyLogs'),
+      where('userId', '==', verifiedUid),
       orderBy('date', 'desc'),
       limit(14)
     );
@@ -648,10 +761,10 @@ export async function loadDailyLogs(uid: string): Promise<DailyProgressRecord[]>
         const data = d.data();
         return {
           date: String(data.date || d.id),
-          minutesPracticed: Number(data.minutesPracticed || 0),
-          sessionsCompleted: Number(data.sessionsCompleted || 0),
-          correctionsReviewed: Number(data.correctionsReviewed || 0),
-          wordsLearned: Number(data.wordsLearned || 0),
+          minutesPracticed: toSafeInt(data.minutesPracticed, 0, 1440),
+          sessionsCompleted: toSafeInt(data.sessionsCompleted, 0, 200),
+          correctionsReviewed: toSafeInt(data.correctionsReviewed, 0, 500),
+          wordsLearned: toSafeInt(data.wordsLearned, 0, 200),
           challengeDone: Boolean(data.challengeDone),
         };
       })

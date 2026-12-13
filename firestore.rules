@@ -228,7 +228,7 @@ service cloud.firestore {
       match /sessions/{sessionId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(sessionId)
           && request.auth.uid == userId
-          && resource.data.userId == request.auth.uid;
+          && (resource == null || resource.data.userId == request.auth.uid);
 
         allow list: if isSignedIn() && isValidId(userId)
           && request.auth.uid == userId
@@ -255,7 +255,7 @@ service cloud.firestore {
       match /vocabulary/{wordId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(wordId)
           && request.auth.uid == userId
-          && resource.data.userId == request.auth.uid;
+          && (resource == null || resource.data.userId == request.auth.uid);
 
         allow list: if isSignedIn() && isValidId(userId)
           && request.auth.uid == userId
@@ -278,8 +278,8 @@ service cloud.firestore {
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && userProfileExists(userId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['mastered', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mastered', 'updatedAt'])
+          && userProfileExists(userId);
 
         allow delete: if isVerifiedUser()
           && isValidId(userId)
@@ -292,7 +292,7 @@ service cloud.firestore {
       match /dailyLogs/{dateId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateId)
           && request.auth.uid == userId
-          && resource.data.userId == request.auth.uid;
+          && (resource == null || resource.data.userId == request.auth.uid);
 
         allow list: if isSignedIn() && isValidId(userId)
           && request.auth.uid == userId
@@ -314,11 +314,11 @@ service cloud.firestore {
           && incoming().userId == existing().userId
           && incoming().date == existing().date
           && incoming().updatedAt == request.time
-          && userProfileExists(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'minutesPracticed', 'sessionsCompleted', 'correctionsReviewed',
             'wordsLearned', 'challengeDone', 'updatedAt'
-          ]);
+          ])
+          && userProfileExists(userId);
 
         allow delete: if isVerifiedUser()
           && isValidId(userId)
