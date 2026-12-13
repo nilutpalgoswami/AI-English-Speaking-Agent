@@ -792,48 +792,80 @@ If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an 
   router.post('/assess-level', rateLimitMiddleware(20, 60_000), async (req, res) => {
     if (!ensureApiKey(res, runtime)) return;
     try {
+      const rawStages = Array.isArray(req.body?.stages) ? req.body.stages.slice(0, 4) : [];
       const sampleText = validateString(req.body?.sampleText, 2000);
-      const audioBase64 = validateString(req.body?.audioBase64, 12_000_000);
+      const legacyAudio = validateString(req.body?.audioBase64, 12_000_000);
       const mimeType = validateString(req.body?.mimeType, 64) || 'audio/webm';
 
-      if (!audioBase64 && !sampleText) {
-        res.status(400).json({ error: 'Please record a short voice sample first.', code: 'BAD_REQUEST' });
+      const stageParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      const stageNames = ['Warm-up & fluency', 'Read-aloud & pronunciation', 'Listening & quick reply', 'Opinion & scenario'];
+      const validStages = rawStages.filter((stage: unknown) =>
+        Boolean(stage && typeof stage === 'object' &&
+          typeof (stage as { audioBase64?: unknown }).audioBase64 === 'string' &&
+          (stage as { audioBase64: string }).audioBase64.length > 0)
+      );
+
+      if (validStages.length > 0 && validStages.length !== 4) {
+        res.status(400).json({ error: 'Please complete all four speaking stages before submitting your assessment.', code: 'INCOMPLETE_ASSESSMENT' });
+        return;
+      }
+      if (validStages.length === 4) {
+        validStages.forEach((stage: any, index: number) => {
+          const audio = validateString(stage.audioBase64, 5_000_000);
+          const type = validateString(stage.mimeType, 64) || 'audio/webm';
+          if (audio) {
+            stageParts.push({ text: `STAGE ${index + 1}: ${stageNames[index]}. Prompt: ${validateString(stage.prompt, 500)}. Evaluate only what this recording demonstrates.` });
+            stageParts.push({ inlineData: { mimeType: type, data: audio } });
+          }
+        });
+      } else if (legacyAudio) {
+        stageParts.push({ inlineData: { mimeType, data: legacyAudio } });
+      } else if (!sampleText) {
+        res.status(400).json({ error: 'Complete the spoken assessment or provide a voice sample first.', code: 'BAD_REQUEST' });
         return;
       }
 
-      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-      if (audioBase64) {
-        parts.push({ inlineData: { mimeType, data: audioBase64 } });
-      }
-      parts.push({
-        text: `Evaluate this learner's spoken English sample${sampleText ? `: "${sampleText}"` : ' directly from the recorded audio'}.
-Remember: they may speak pure Assamese ("Moi English najanu"), Anglo-Assamese, Hindi, or English.
-Recommend the best starting level from:
-- "level0" (Absolute Beginner: knows almost no grammar / mostly Assamese, needs greetings, pronouns, is/am/are)
-- "level1" (Beginner: knows simple words, needs nouns, verbs, articles, present simple, basic questions)
-- "level2" (Elementary: simple sentences, needs past/future/continuous tenses, prepositions, auxiliaries, negatives)
-- "level3" (Intermediate: everyday chats, needs perfect tenses, modals, complex sentences, storytelling)
-- "level4" (Upper Intermediate: natural expressions, richer vocabulary, opinion sharing, longer discussions)
-- "level5" (Advanced: fluent professional English, interviews, presentations, debates, public speaking)
-Be warm, honest, and encouraging. Include heardTranscript if audio was provided. Return JSON.`,
+      stageParts.push({
+        text: `Assess the learner's spoken English. They may speak English, Assamese, Romanized Assamese, Anglo-Assamese, or Hindi. Do not penalize them for using Assamese in the warm-up; judge their ability to communicate and their current English level from all evidence.
+
+For four-stage recordings, evaluate all four in order:
+1. Warm-up: fluency, hesitation, sentence flow, and ability to communicate.
+2. Read-aloud: pronunciation clarity, intelligibility, rhythm, and pacing. Do not claim phoneme-level certainty if audio quality is insufficient.
+3. Listening and quick reply: comprehension and relevant response.
+4. Opinion/scenario: grammar accuracy, vocabulary range, organization, and sustained speaking.
+
+Map the result to CEFR:
+level0=A1 (beginner), level1=A2 (elementary), level2=B1 (intermediate), level3=B2 (upper-intermediate), level4=C1 (advanced), level5=C2 (proficient).
+Choose the highest level consistently demonstrated, not the level the learner hopes to reach. If evidence is limited, say so and choose a conservative starting level.
+
+Return honest scores 0-100 for fluency, grammar, pronunciation, vocabulary; an overall confidence summary; strengths; focusAreas; exactly up to three specific recurring blockers; a short heardTranscript; and an optional natural sentence correction. Pronunciation scores must reflect audible intelligibility, not accent imitation. Return strict JSON.`,
       });
 
       const response = await generateTextContent({
-        contents: { parts },
+        contents: { parts: stageParts },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              recommendedLevel: {
-                type: Type.STRING,
-                enum: ['level0', 'level1', 'level2', 'level3', 'level4', 'level5'],
-              },
+              recommendedLevel: { type: Type.STRING, enum: ['level0', 'level1', 'level2', 'level3', 'level4', 'level5'] },
+              cefrLevel: { type: Type.STRING, enum: ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] },
               heardTranscript: { type: Type.STRING },
               confidenceSummary: { type: Type.STRING },
               strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
               focusAreas: { type: Type.ARRAY, items: { type: Type.STRING } },
+              blockers: { type: Type.ARRAY, items: { type: Type.STRING } },
+              scores: {
+                type: Type.OBJECT,
+                properties: {
+                  fluency: { type: Type.INTEGER },
+                  grammar: { type: Type.INTEGER },
+                  pronunciation: { type: Type.INTEGER },
+                  vocabulary: { type: Type.INTEGER },
+                },
+                required: ['fluency', 'grammar', 'pronunciation', 'vocabulary'],
+              },
               sampleCorrection: {
                 type: Type.OBJECT,
                 properties: {
@@ -844,39 +876,43 @@ Be warm, honest, and encouraging. Include heardTranscript if audio was provided.
                 required: ['original', 'improved', 'why'],
               },
             },
-            required: ['recommendedLevel', 'confidenceSummary', 'strengths', 'focusAreas'],
+            required: ['recommendedLevel', 'cefrLevel', 'confidenceSummary', 'strengths', 'focusAreas', 'blockers', 'scores'],
           },
         },
       });
 
       const parsed = parseStrictModelJson<{
         recommendedLevel: ServerLearningLevel;
+        cefrLevel: string;
         heardTranscript?: string;
         confidenceSummary: string;
         strengths: string[];
         focusAreas: string[];
+        blockers: string[];
+        scores: { fluency: number; grammar: number; pronunciation: number; vocabulary: number };
         sampleCorrection?: { original: string; improved: string; why: string };
-      }>(response.text, 'speaking level assessment');
+      }>(response.text, 'four-stage CEFR speaking assessment');
 
-      // Never silently classify a learner as a beginner when the model response is
-      // malformed or incomplete. Ask the client to offer a retry instead.
+      const scoreValues = parsed.scores && [parsed.scores.fluency, parsed.scores.grammar, parsed.scores.pronunciation, parsed.scores.vocabulary];
       if (
         !ALLOWED_LEVELS.has(parsed.recommendedLevel) ||
+        !['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(parsed.cefrLevel) ||
         typeof parsed.confidenceSummary !== 'string' ||
-        !Array.isArray(parsed.strengths) ||
-        !parsed.strengths.every((item) => typeof item === 'string') ||
-        !Array.isArray(parsed.focusAreas) ||
-        !parsed.focusAreas.every((item) => typeof item === 'string')
+        !Array.isArray(parsed.strengths) || !parsed.strengths.every((x) => typeof x === 'string') ||
+        !Array.isArray(parsed.focusAreas) || !parsed.focusAreas.every((x) => typeof x === 'string') ||
+        !Array.isArray(parsed.blockers) || !parsed.blockers.every((x) => typeof x === 'string') ||
+        !scoreValues || !scoreValues.every((x) => Number.isFinite(x) && x >= 0 && x <= 100)
       ) {
-        throw new GeminiServiceError(
-          'The AI returned an incomplete level assessment. Please record again and retry.',
-          502,
-          'INVALID_AI_RESPONSE'
-        );
+        throw new GeminiServiceError('The AI returned an incomplete assessment. Please try the four stages again.', 502, 'INVALID_AI_RESPONSE');
       }
-      res.json(parsed);
+      res.json({
+        ...parsed,
+        strengths: parsed.strengths.slice(0, 5),
+        focusAreas: parsed.focusAreas.slice(0, 5),
+        blockers: parsed.blockers.slice(0, 3),
+      });
     } catch (err) {
-      handleApiError(res, err, 'Could not evaluate your speaking sample right now.');
+      handleApiError(res, err, 'Could not evaluate your speaking level right now. Please try again.', runtime);
     }
   });
 
