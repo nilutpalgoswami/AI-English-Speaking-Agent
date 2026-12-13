@@ -555,7 +555,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       vadRafRef.current = requestAnimationFrame(detectLoop);
     } catch {
       setErrorBanner(
-        'Microphone access was denied. Please allow microphone permission in your browser settings to speak with SpeakUp AI.'
+        'Microphone access was denied. Please allow microphone permission in your browser settings to speak with Linguora AI.'
       );
       setStatus('error');
     }
@@ -666,7 +666,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         });
 
         if (!data.spokenReply) {
-          throw new Error('SpeakUp AI returned an empty reply. Please try speaking again.');
+          throw new Error('Linguora AI returned an empty reply. Please try speaking again.');
         }
 
         if (!isGreeting && data.correction?.hasMistake) {
@@ -765,7 +765,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       engineModeRef.current = 'continuous';
       setAudioNotice(reason);
       if (isActiveRef.current) {
-        setLiveSubtitle('Switched to Continuous Voice Mode — SpeakUp AI is greeting you...');
+        setLiveSubtitle('Switched to Continuous Voice Mode — Linguora AI is greeting you...');
         void sendGuidedTurnRef.current('', true, topicOverride);
       }
     },
@@ -787,7 +787,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       }
 
       setStatus('connecting');
-      setLiveSubtitle('Connecting to SpeakUp AI Live Voice...');
+      setLiveSubtitle('Connecting to Linguora AI Live Voice...');
       setLiveUserDraft('');
       liveAiChunksRef.current = [];
       liveAiTranscriptRef.current = '';
@@ -846,7 +846,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               isStartingRef.current = false;
               clearLiveConnectTimeout();
               setStatus('thinking');
-              setLiveSubtitle('SpeakUp AI is greeting you...');
+              setLiveSubtitle('Linguora AI is greeting you...');
 
               const inputCtx = new AudioContext({ sampleRate: 16000 });
               inputCtxRef.current = inputCtx;
