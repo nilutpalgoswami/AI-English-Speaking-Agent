@@ -150,6 +150,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const sendGuidedTurnRef = useRef<(userText: string, isGreeting?: boolean, topicOverride?: string) => Promise<void>>(
     async () => {}
   );
+  const sendGuidedAudioTurnRef = useRef<(blob: Blob, mimeType: string) => Promise<void>>(async () => {});
   const startContinuousCycleRef = useRef<() => Promise<void>>(async () => {});
 
   // Live API WebSocket & Audio refs
@@ -432,34 +433,17 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     return stream;
   }, []);
 
-  // Transcribe recorded voice clip via /api/transcribe -> sendGuidedTurnRef
+  // Fast fallback voice pipeline: one multimodal Gemini call transcribes and coaches together.
   const transcribeAndSendBlob = useCallback(async (blob: Blob, mimeType: string) => {
     setStatus('thinking');
-    setLiveSubtitle('Listening carefully to what you said...');
+    setLiveSubtitle('Understanding your speech and preparing a reply...');
     try {
-      const audioBase64 = await blobToBase64(blob);
-      const trData = await safeApiFetch<{ transcript?: string }>('/api/transcribe', {
-        method: 'POST',
-        body: { audioBase64, mimeType },
-        timeoutMs: 25000,
-      });
-
-      const spokenText = (trData.transcript || '').trim();
-      if (!spokenText) {
-        setLiveSubtitle('I could not hear words clearly — please speak again a little closer to your microphone.');
-        setStatus('listening');
-        if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
-          void startContinuousCycleRef.current();
-        }
-        return;
-      }
-
-      await sendGuidedTurnRef.current(spokenText, false);
+      await sendGuidedAudioTurnRef.current(blob, mimeType);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Voice processing failed. Please speak again.');
       setStatus('listening');
       if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
-        window.setTimeout(() => void startContinuousCycleRef.current(), 1500);
+        window.setTimeout(() => void startContinuousCycleRef.current(), 900);
       }
     }
   }, []);
@@ -763,6 +747,134 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   useEffect(() => {
     sendGuidedTurnRef.current = sendGuidedTurn;
   }, [sendGuidedTurn]);
+
+  const sendGuidedAudioTurn = useCallback(
+    async (blob: Blob, mimeType: string) => {
+      setErrorBanner(null);
+      setAudioNotice(null);
+      setStatus('thinking');
+      const audioBase64 = await blobToBase64(blob);
+      const historyPayload = messagesRef.current.slice(-10).map((message) => ({
+        role: message.role,
+        text: message.text,
+      }));
+
+      const data = await safeApiFetch<ConverseApiResponse & { heardTranscript: string }>('/api/voice-turn', {
+        method: 'POST',
+        body: {
+          audioBase64,
+          mimeType,
+          history: historyPayload,
+          level: profile.level,
+          topic,
+          mode: sessionMode,
+          assameseHelp: profile.assameseHelp,
+          interviewRole,
+          challengePrompt,
+          speechSpeed: profile.speechSpeed,
+          lessonTitle: activeLesson?.title,
+          lessonConcept: activeLesson?.conceptSummary,
+          commonMistakes: profile.commonMistakes || [],
+          mistakeMemory: mistakeMemory.slice(0, 5),
+          learnerName: learnerFirstName,
+          correctionMode,
+        },
+        timeoutMs: 24000,
+      });
+
+      const heardTranscript = (data.heardTranscript || '').trim();
+      if (!heardTranscript) {
+        setLiveSubtitle('I could not hear the words clearly. Please try once more, a little closer to your microphone.');
+        setStatus('listening');
+        if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
+          window.setTimeout(() => void startContinuousCycleRef.current(), 300);
+        }
+        return;
+      }
+      if (!data.spokenReply?.trim()) {
+        throw new Error('Linguora AI understood your voice but could not prepare a reply. Please try again.');
+      }
+
+      const userMsgId = `u_${Date.now()}`;
+      const userMessage: TranscriptMessage = {
+        id: userMsgId,
+        role: 'user',
+        text: heardTranscript,
+        timestamp: Date.now(),
+        correction: data.correction?.hasMistake ? data.correction : undefined,
+      };
+      setMessages((previous) => [...previous, userMessage]);
+      if (data.correction?.hasMistake && data.correction.mistakeCategory) {
+        onRecordMistake(data.correction.mistakeCategory);
+      }
+
+      const aiMsgId = `a_${Date.now() + 1}`;
+      const aiMessage: TranscriptMessage = {
+        id: aiMsgId,
+        role: 'ai',
+        text: data.spokenReply,
+        timestamp: Date.now(),
+        assameseHelper: data.assameseHelper?.trim() || undefined,
+        assameseScript: data.assameseScript?.trim() || undefined,
+        suggestedVocab: data.suggestedVocab?.include ? data.suggestedVocab : undefined,
+      };
+      setMessages((previous) => [...previous, aiMessage]);
+      setLiveSubtitle(data.spokenReply);
+
+      if (!pausedRef.current) {
+        setStatus('speaking');
+        audioLevelRef.current = 0.5;
+        try {
+          const tts = await speakTextWithTTS(data.spokenReply, {
+            voiceName: profile.preferredVoice,
+            level: profile.level,
+            speechSpeed: profile.speechSpeed,
+            language: 'english',
+          });
+          setLastAiAudio({ base64: tts.audioBase64, mimeType: tts.mimeType, text: data.spokenReply });
+          if (tts.audioBase64) {
+            setMessages((previous) => previous.map((message) =>
+              message.id === aiMsgId
+                ? { ...message, audioBase64: tts.audioBase64, audioMimeType: tts.mimeType }
+                : message
+            ));
+          }
+        } catch (ttsError) {
+          setAudioNotice(ttsError instanceof Error ? `Voice playback note: ${ttsError.message}` : 'Voice playback failed. You can replay the sentence.');
+        }
+      }
+
+      audioLevelRef.current = 0;
+      if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
+        void startContinuousCycleRef.current();
+      } else if (isActiveRef.current) {
+        setStatus('listening');
+      } else {
+        setStatus('idle');
+      }
+    },
+    [
+      profile.level,
+      profile.assameseHelp,
+      profile.preferredVoice,
+      profile.speechSpeed,
+      profile.commonMistakes,
+      topic,
+      sessionMode,
+      interviewRole,
+      challengePrompt,
+      activeLesson?.title,
+      activeLesson?.conceptSummary,
+      learnerFirstName,
+      mistakeMemory,
+      correctionMode,
+      onRecordMistake,
+    ]
+  );
+
+  useEffect(() => {
+    sendGuidedAudioTurnRef.current = sendGuidedAudioTurn;
+  }, [sendGuidedAudioTurn]);
 
   // ---------- FALLBACK FROM LIVE TO CONTINUOUS MODE ----------
   const fallbackFromLiveToContinuous = useCallback(
