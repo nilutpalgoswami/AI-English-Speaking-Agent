@@ -1094,7 +1094,7 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
       const level = normalizeServerLevel(req.body?.level);
       const topic = validateString(req.body?.topic, 80) || 'Everyday conversation';
       const response = await generateTextContent({
-        contents: \`Create ONE natural, age-appropriate spoken-English shadowing sentence for an Assamese learner at \${level}. Topic: \${topic}. Choose a useful rhythm, consonant cluster, word ending, or connected-speech feature. Keep it meaningful, not an artificial tongue twister. A1/A2: 6–12 words. B1/B2: 10–18 words. C1/C2: 12–22 words. Include a short explanation of the sound/rhythm focus, a real-life context, and a concise Assamese Unicode tip. Return strict JSON.\`,
+        contents: `Create ONE natural, age-appropriate spoken-English shadowing sentence for an Assamese learner at ${level}. Topic: ${topic}. Choose a useful rhythm, consonant cluster, word ending, or connected-speech feature. Keep it meaningful, not an artificial tongue twister. A1/A2: 6–12 words. B1/B2: 10–18 words. C1/C2: 12–22 words. Include a short explanation of the sound/rhythm focus, a real-life context, and a concise Assamese Unicode tip. Return strict JSON.`,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
