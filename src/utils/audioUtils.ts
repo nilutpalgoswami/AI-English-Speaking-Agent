@@ -184,7 +184,7 @@ async function getBrowserEnglishVoice(): Promise<SpeechSynthesisVoice | null> {
       resolve(voice);
     };
     const onVoicesChanged = () => finish(chooseVoice());
-    const timer = window.setTimeout(() => finish(chooseVoice()), 650);
+    const timer = window.setTimeout(() => finish(chooseVoice()), 180);
     window.speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
   });
 }
