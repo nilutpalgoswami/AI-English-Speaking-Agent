@@ -1,9 +1,29 @@
-export type LearningLevel = 'beginner' | 'intermediate' | 'advanced' | 'professional';
+export type LearningLevel =
+  | 'level0'
+  | 'level1'
+  | 'level2'
+  | 'level3'
+  | 'level4';
 
-export type SessionMode = 'conversation' | 'interview' | 'challenge' | 'assessment' | 'pronunciation';
+export type LegacyOrNewLevel =
+  | LearningLevel
+  | 'beginner'
+  | 'intermediate'
+  | 'advanced'
+  | 'professional';
+
+export type SessionMode =
+  | 'conversation'
+  | 'lesson'
+  | 'interview'
+  | 'challenge'
+  | 'assessment'
+  | 'pronunciation';
 
 export type AppSection =
   | 'speak'
+  | 'path'
+  | 'lesson'
   | 'topics'
   | 'challenge'
   | 'vocabulary'
@@ -15,7 +35,7 @@ export type AppSection =
 
 export type VoiceStatus = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 
-export type ConversationEngineMode = 'live' | 'guided';
+export type ConversationEngineMode = 'live' | 'continuous' | 'tap';
 
 export interface EnglishCorrection {
   hasMistake: boolean;
@@ -25,6 +45,8 @@ export interface EnglishCorrection {
   naturalAlternative: string;
   explanation: string;
   assameseTip?: string;
+  assameseScript?: string;
+  mistakeCategory?: string;
   shouldRepeat: boolean;
 }
 
@@ -43,9 +65,20 @@ export interface TranscriptMessage {
   timestamp: number;
   correction?: EnglishCorrection;
   assameseHelper?: string;
+  assameseScript?: string;
   suggestedVocab?: SuggestedVocab;
   audioBase64?: string;
   audioMimeType?: string;
+  lessonStep?: number;
+}
+
+export interface DailyRoutineProgress {
+  date: string;
+  vocabMinutes: number;
+  grammarMinutes: number;
+  conversationMinutes: number;
+  pronunciationMinutes: number;
+  revisionMinutes: number;
 }
 
 export interface UserProfile {
@@ -63,6 +96,15 @@ export interface UserProfile {
   lastPracticeDate: string;
   dailyChallengeDate: string;
   dailyChallengeCompleted: boolean;
+  completedLessons: string[];
+  currentLessonId: string;
+  commonMistakes: string[];
+  dailyRoutineDate: string;
+  dailyRoutineVocabMin: number;
+  dailyRoutineGrammarMin: number;
+  dailyRoutineSpeakMin: number;
+  dailyRoutinePronunciationMin: number;
+  dailyRoutineRevisionMin: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -102,6 +144,26 @@ export interface DailyProgressRecord {
   correctionsReviewed: number;
   wordsLearned: number;
   challengeDone: boolean;
+}
+
+export interface LessonUnit {
+  id: string;
+  order: number;
+  level: LearningLevel;
+  title: string;
+  shortTitle: string;
+  conceptSummary: string;
+  assameseIntro: string;
+  assameseScriptIntro: string;
+  examples: {
+    english: string;
+    assamese: string;
+    assameseScript: string;
+  }[];
+  practicePrompt: string;
+  practicePromptAssamese: string;
+  targetStructure: string;
+  estimatedMinutes: number;
 }
 
 export interface TopicInfo {
@@ -167,4 +229,46 @@ export interface LevelAssessmentResult {
     improved: string;
     why: string;
   };
+}
+
+export interface LessonTurnResponse {
+  stepNumber: number;
+  stepLabel: string;
+  englishSpoken: string;
+  assameseExplanation: string;
+  assameseScript: string;
+  examples: string[];
+  correction?: EnglishCorrection;
+  practiceQuestion: string;
+  understoodConcept: boolean;
+  lessonReadyToComplete: boolean;
+}
+
+export interface ServerHealthInfo {
+  ok: boolean;
+  liveSupported: boolean;
+  hasApiKey: boolean;
+  runtime: 'node' | 'vercel';
+  assameseTtsMode: 'gemini-multilingual' | 'browser-fallback';
+}
+
+export function normalizeLevel(level?: string | null): LearningLevel {
+  switch (level) {
+    case 'level0':
+    case 'beginner':
+      return 'level0';
+    case 'level1':
+      return 'level1';
+    case 'level2':
+      return 'level2';
+    case 'level3':
+    case 'intermediate':
+      return 'level3';
+    case 'level4':
+    case 'advanced':
+    case 'professional':
+      return 'level4';
+    default:
+      return 'level0';
+  }
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookmarkPlus,
   Check,
@@ -7,8 +7,13 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { CONVERSATION_TOPICS, STARTER_VOCABULARY } from '../data/curriculum';
+import {
+  CONVERSATION_TOPICS,
+  LEARNING_LEVELS,
+  STARTER_VOCABULARY,
+} from '../data/curriculum';
 import { SuggestedVocab, UserProfile, VocabularyItem } from '../types';
+import { safeApiFetch } from '../utils/apiClient';
 import { speakTextWithTTS } from '../utils/audioUtils';
 
 interface VocabularyViewProps {
@@ -28,27 +33,31 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
 }) => {
   const [selectedTopic, setSelectedTopic] = useState(profile.preferredTopic || 'Daily Life');
   const [generatedWords, setGeneratedWords] = useState<SuggestedVocab[]>(
-    STARTER_VOCABULARY[profile.level]
+    STARTER_VOCABULARY[profile.level] || STARTER_VOCABULARY.level0
   );
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<'all' | 'learning' | 'mastered'>('all');
   const [playingWord, setPlayingWord] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setGeneratedWords(STARTER_VOCABULARY[profile.level] || STARTER_VOCABULARY.level0);
+  }, [profile.level]);
+
   const savedLookup = new Set(savedWords.map((w) => w.word.toLowerCase()));
+  const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
 
   const handleGenerate = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/practice/vocabulary', {
+      const data = await safeApiFetch<{ words?: SuggestedVocab[] }>('/api/practice/vocabulary', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ level: profile.level, topic: selectedTopic }),
+        body: { level: profile.level, topic: selectedTopic },
+        timeoutMs: 25000,
       });
-      const data = (await res.json()) as { words?: SuggestedVocab[]; error?: string };
-      if (!res.ok || !data.words?.length) {
-        throw new Error(data.error || 'Could not generate vocabulary right now.');
+      if (!data.words?.length) {
+        throw new Error('Could not generate vocabulary right now.');
       }
       setGeneratedWords(data.words);
     } catch (err) {
@@ -58,16 +67,18 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
     }
   };
 
-  const handleSpeak = async (key: string, text: string) => {
+  const handleSpeak = async (key: string, text: string, speed: number) => {
     setPlayingWord(key);
+    setError(null);
     try {
       await speakTextWithTTS(text, {
         voiceName: profile.preferredVoice,
         level: profile.level,
-        speechSpeed: profile.speechSpeed,
+        speechSpeed: speed,
+        language: 'english',
       });
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not play audio right now.');
     } finally {
       setPlayingWord(null);
     }
@@ -87,7 +98,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
             Vocabulary Builder
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Learn high-value spoken expressions with audio pronunciation and Assamese meanings.
+            Learn high-value spoken words with Slow/Normal pronunciation and Assamese meanings.
           </p>
         </div>
 
@@ -125,7 +136,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
       {/* Discover Section */}
       <section className="space-y-3">
         <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-          Recommended for {profile.level.charAt(0).toUpperCase() + profile.level.slice(1)} · {selectedTopic}
+          Recommended for {levelMeta.shortLabel} · {selectedTopic}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {generatedWords.map((item) => {
@@ -145,14 +156,24 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                         {item.phonetic}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleSpeak(`gen_${item.word}`, `${item.word}. ${item.example}`)}
-                      aria-label={`Hear pronunciation of ${item.word}`}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
-                    >
-                      <Volume2 className={`w-4 h-4 ${playingWord === `gen_${item.word}` ? 'animate-pulse' : ''}`} />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleSpeak(`gen_slow_${item.word}`, `${item.word}. ${item.example}`, 0.8)}
+                        aria-label={`Hear slow pronunciation of ${item.word}`}
+                        className="min-h-[36px] px-2.5 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-indigo-400 transition-colors"
+                      >
+                        0.8x
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpeak(`gen_${item.word}`, `${item.word}. ${item.example}`, 1.0)}
+                        aria-label={`Hear normal pronunciation of ${item.word}`}
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
+                      >
+                        <Volume2 className={`w-4 h-4 ${playingWord === `gen_${item.word}` ? 'animate-pulse' : ''}`} />
+                      </button>
+                    </div>
                   </div>
 
                   <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -258,7 +279,15 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => void handleSpeak(w.id, `${w.word}. ${w.example}`)}
+                    onClick={() => void handleSpeak(`slow_${w.id}`, `${w.word}. ${w.example}`, 0.8)}
+                    className="min-h-[40px] px-2.5 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition-colors"
+                    aria-label={`Play ${w.word} slowly`}
+                  >
+                    0.8x
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSpeak(w.id, `${w.word}. ${w.example}`, 1.0)}
                     className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition-colors"
                     aria-label={`Play ${w.word}`}
                   >

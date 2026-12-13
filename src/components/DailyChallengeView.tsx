@@ -7,12 +7,14 @@ import {
   Square,
   Volume2,
 } from 'lucide-react';
+import { LEARNING_LEVELS } from '../data/curriculum';
 import {
   DailyChallengeData,
   DailyChallengeEvaluation,
   UserProfile,
 } from '../types';
 import { getTodayDateString } from '../services/storageService';
+import { safeApiFetch } from '../utils/apiClient';
 import { blobToBase64, speakTextWithTTS } from '../utils/audioUtils';
 
 interface DailyChallengeViewProps {
@@ -34,7 +36,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [evaluating, setEvaluating] = useState(false);
   const [evaluation, setEvaluation] = useState<DailyChallengeEvaluation | null>(null);
-  const [speakingImproved, setSpeakingImproved] = useState(false);
+  const [speakingImproved, setSpeakingImproved] = useState<'slow' | 'normal' | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -43,24 +45,24 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
 
   const today = getTodayDateString();
   const isDoneToday = profile.dailyChallengeCompleted && profile.dailyChallengeDate === today;
+  const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
 
   const fetchChallenge = useCallback(async () => {
     setLoading(true);
     setError(null);
     setEvaluation(null);
     try {
-      const res = await fetch('/api/practice/challenge', {
+      const data = await safeApiFetch<DailyChallengeData>('/api/practice/challenge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           action: 'generate',
           level: profile.level,
           date: today,
-        }),
+        },
+        timeoutMs: 25000,
       });
-      const data = (await res.json()) as DailyChallengeData & { error?: string };
-      if (!res.ok || !data.promptQuestion) {
-        throw new Error(data.error || 'Could not load today’s challenge.');
+      if (!data.promptQuestion) {
+        throw new Error('Could not load today’s challenge.');
       }
       setChallenge(data);
     } catch (err) {
@@ -96,14 +98,13 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
         body.userResponse = opts.text;
       }
 
-      const res = await fetch('/api/practice/challenge', {
+      const data = await safeApiFetch<DailyChallengeEvaluation>('/api/practice/challenge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body,
+        timeoutMs: 30000,
       });
-      const data = (await res.json()) as DailyChallengeEvaluation & { error?: string };
-      if (!res.ok || typeof data.fluencyScore !== 'number') {
-        throw new Error(data.error || 'Could not evaluate your response.');
+      if (typeof data.fluencyScore !== 'number') {
+        throw new Error('Could not evaluate your response.');
       }
       setEvaluation(data);
       await onChallengeCompleted(Math.max(1, Math.ceil(recordSeconds / 60)), data.grammarNotes.length);
@@ -161,19 +162,20 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
     }
   };
 
-  const handleListenImproved = async () => {
+  const handleListenImproved = async (speed: number, mode: 'slow' | 'normal') => {
     if (!evaluation?.improvedVersion || speakingImproved) return;
-    setSpeakingImproved(true);
+    setSpeakingImproved(mode);
     try {
       await speakTextWithTTS(evaluation.improvedVersion, {
         voiceName: profile.preferredVoice,
         level: profile.level,
-        speechSpeed: profile.speechSpeed,
+        speechSpeed: speed,
+        language: 'english',
       });
-    } catch {
-      // ignore
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not play voice right now.');
     } finally {
-      setSpeakingImproved(false);
+      setSpeakingImproved(null);
     }
   };
 
@@ -185,7 +187,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
             Daily English Challenge
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            {today} · {profile.level.charAt(0).toUpperCase() + profile.level.slice(1)} Level ·{' '}
+            {today} · {levelMeta.shortLabel} ·{' '}
             {isDoneToday ? 'Completed today' : 'Build your speaking streak'}
           </p>
         </div>
@@ -287,7 +289,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
 
             <div className="md:col-span-7 space-y-2.5">
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                Or write your response (English or Anglo-Assamese)
+                Or write your response (English, Assamese, or Anglo-Assamese)
               </label>
               <textarea
                 rows={4}
@@ -337,19 +339,30 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
           </div>
 
           <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/70 dark:border-indigo-900/60 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-300">
                 Natural Polished Version
               </p>
-              <button
-                type="button"
-                onClick={() => void handleListenImproved()}
-                disabled={speakingImproved}
-                className="text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                {speakingImproved ? 'Playing...' : 'Listen'}
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleListenImproved(0.8, 'slow')}
+                  disabled={speakingImproved !== null}
+                  className="text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  {speakingImproved === 'slow' ? 'Playing...' : 'Slow (0.8x)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleListenImproved(1.0, 'normal')}
+                  disabled={speakingImproved !== null}
+                  className="text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  {speakingImproved === 'normal' ? 'Playing...' : 'Normal'}
+                </button>
+              </div>
             </div>
             <p className="text-sm font-medium text-slate-900 dark:text-white leading-relaxed">
               “{evaluation.improvedVersion}”

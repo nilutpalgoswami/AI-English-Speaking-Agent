@@ -33,11 +33,26 @@ service cloud.firestore {
     }
 
     function isValidLevel(val) {
-      return val is string && val in ['beginner', 'intermediate', 'advanced', 'professional'];
+      return val is string && val in [
+        'level0', 'level1', 'level2', 'level3', 'level4',
+        'beginner', 'intermediate', 'advanced', 'professional'
+      ];
     }
 
     function isValidMode(val) {
-      return val is string && val in ['conversation', 'interview', 'challenge', 'assessment', 'pronunciation'];
+      return val is string && val in [
+        'conversation', 'lesson', 'interview', 'challenge', 'assessment', 'pronunciation'
+      ];
+    }
+
+    function isValidStringList(val, maxItems, maxItemLen) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() >= 1 && val[0].size() <= maxItemLen));
+    }
+
+    function isValidRoutineMin(val) {
+      return val is int && val >= 0 && val <= 1440;
     }
 
     function userProfileExists(userId) {
@@ -56,7 +71,11 @@ service cloud.firestore {
           'userId', 'displayName', 'level', 'preferredTopic', 'preferredVoice',
           'speechSpeed', 'assameseHelp', 'streakDays', 'totalMinutes',
           'totalSessions', 'totalCorrectionsLearned', 'lastPracticeDate',
-          'dailyChallengeDate', 'dailyChallengeCompleted', 'createdAt', 'updatedAt'
+          'dailyChallengeDate', 'dailyChallengeCompleted',
+          'completedLessons', 'currentLessonId', 'commonMistakes',
+          'dailyRoutineDate', 'dailyRoutineVocabMin', 'dailyRoutineGrammarMin',
+          'dailyRoutineSpeakMin', 'dailyRoutinePronunciationMin', 'dailyRoutineRevisionMin',
+          'createdAt', 'updatedAt'
         ])
         && data.userId is string && data.userId == request.auth.uid && data.userId == userId
         && isValidId(data.userId)
@@ -73,6 +92,15 @@ service cloud.firestore {
         && data.lastPracticeDate is string && data.lastPracticeDate.size() <= 16
         && data.dailyChallengeDate is string && data.dailyChallengeDate.size() <= 16
         && data.dailyChallengeCompleted is bool
+        && (!('completedLessons' in data) || isValidStringList(data.completedLessons, 50, 32))
+        && (!('currentLessonId' in data) || (data.currentLessonId is string && data.currentLessonId.size() <= 32))
+        && (!('commonMistakes' in data) || isValidStringList(data.commonMistakes, 20, 60))
+        && (!('dailyRoutineDate' in data) || (data.dailyRoutineDate is string && data.dailyRoutineDate.size() <= 16))
+        && (!('dailyRoutineVocabMin' in data) || isValidRoutineMin(data.dailyRoutineVocabMin))
+        && (!('dailyRoutineGrammarMin' in data) || isValidRoutineMin(data.dailyRoutineGrammarMin))
+        && (!('dailyRoutineSpeakMin' in data) || isValidRoutineMin(data.dailyRoutineSpeakMin))
+        && (!('dailyRoutinePronunciationMin' in data) || isValidRoutineMin(data.dailyRoutinePronunciationMin))
+        && (!('dailyRoutineRevisionMin' in data) || isValidRoutineMin(data.dailyRoutineRevisionMin))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -165,7 +193,8 @@ service cloud.firestore {
         && (
           // Action: Update learning preferences
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'level', 'preferredTopic', 'preferredVoice', 'speechSpeed', 'assameseHelp', 'updatedAt'
+            'displayName', 'level', 'preferredTopic', 'preferredVoice',
+            'speechSpeed', 'assameseHelp', 'currentLessonId', 'updatedAt'
           ])
           ||
           // Action: Record practice session or daily challenge progress
@@ -173,6 +202,23 @@ service cloud.firestore {
             'level', 'streakDays', 'totalMinutes', 'totalSessions',
             'totalCorrectionsLearned', 'lastPracticeDate',
             'dailyChallengeDate', 'dailyChallengeCompleted', 'updatedAt'
+          ])
+          ||
+          // Action: Complete a curriculum lesson & update mistakes memory
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'level', 'completedLessons', 'currentLessonId', 'commonMistakes', 'updatedAt'
+          ])
+          ||
+          // Action: Record a recurring grammar mistake
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'commonMistakes', 'updatedAt'
+          ])
+          ||
+          // Action: Update daily 30-min personal English routine progress
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'dailyRoutineDate', 'dailyRoutineVocabMin', 'dailyRoutineGrammarMin',
+            'dailyRoutineSpeakMin', 'dailyRoutinePronunciationMin', 'dailyRoutineRevisionMin',
+            'updatedAt'
           ])
         );
 

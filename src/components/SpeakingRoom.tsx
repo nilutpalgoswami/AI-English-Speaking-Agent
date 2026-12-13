@@ -2,34 +2,44 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookmarkPlus,
+  BookOpen,
   Check,
   Headphones,
   Loader2,
   Mic,
   MicOff,
+  Pause,
   PhoneOff,
+  Play,
+  RefreshCw,
   RotateCcw,
   Send,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Volume2,
 } from 'lucide-react';
 import {
   AI_VOICES,
   ANGLO_ASSAMESE_EXAMPLES,
   CONVERSATION_TOPICS,
+  getNextRecommendedLesson,
   LEARNING_LEVELS,
+  SMART_CONVERSATION_STARTERS,
 } from '../data/curriculum';
 import {
   ConversationEngineMode,
   EnglishCorrection,
   LearningLevel,
+  LessonUnit,
+  ServerHealthInfo,
   SessionMode,
   SuggestedVocab,
   TranscriptMessage,
   UserProfile,
   VoiceStatus,
 } from '../types';
+import { safeApiFetch } from '../utils/apiClient';
 import {
   blobToBase64,
   float32ToPcm16Base64,
@@ -37,6 +47,7 @@ import {
   pcmBase64ChunksToWavBase64,
   playBase64Audio,
   resampleFloat32,
+  speakAssameseWithFallback,
   speakTextWithTTS,
   stopActiveAudioPlayback,
 } from '../utils/audioUtils';
@@ -48,6 +59,7 @@ interface SpeakingRoomProps {
   sessionMode: SessionMode;
   interviewRole?: string;
   challengePrompt?: string;
+  activeLesson?: LessonUnit | null;
   onUpdatePreferences: (
     patch: Partial<
       Pick<UserProfile, 'level' | 'preferredTopic' | 'preferredVoice' | 'speechSpeed' | 'assameseHelp'>
@@ -55,7 +67,9 @@ interface SpeakingRoomProps {
   ) => void;
   onSelectTopic: (topic: string) => void;
   onOpenAssessment: () => void;
+  onOpenTodaysLesson: () => void;
   onSaveWord: (vocab: SuggestedVocab) => Promise<void>;
+  onRecordMistake: (mistakeCategory: string) => void;
   onSessionComplete: (payload: {
     mode: SessionMode;
     topic: string;
@@ -69,10 +83,12 @@ interface SpeakingRoomProps {
 interface ConverseApiResponse {
   spokenReply: string;
   assameseHelper?: string;
+  assameseScript?: string;
   correction?: EnglishCorrection;
   suggestedVocab?: SuggestedVocab & { include?: boolean };
-  error?: string;
 }
+
+const LIVE_CONNECT_TIMEOUT_MS = 8000;
 
 export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   profile,
@@ -80,24 +96,30 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   sessionMode,
   interviewRole,
   challengePrompt,
+  activeLesson,
   onUpdatePreferences,
   onSelectTopic,
   onOpenAssessment,
+  onOpenTodaysLesson,
   onSaveWord,
+  onRecordMistake,
   onSessionComplete,
 }) => {
-  const [engineMode, setEngineMode] = useState<ConversationEngineMode>('live');
+  const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null);
+  const [engineMode, setEngineMode] = useState<ConversationEngineMode>('continuous');
   const [isActive, setIsActive] = useState(false);
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [muted, setMuted] = useState(false);
+  const [isTapRecording, setIsTapRecording] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [liveSubtitle, setLiveSubtitle] = useState('');
   const [liveUserDraft, setLiveUserDraft] = useState('');
   const [textInput, setTextInput] = useState('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [isReplaying, setIsReplaying] = useState(false);
+  const [replayingSpeed, setReplayingSpeed] = useState<'slow' | 'normal' | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [savedWordSet, setSavedWordSet] = useState<Record<string, boolean>>({});
   const [lastAiAudio, setLastAiAudio] = useState<{ base64: string; mimeType: string; text: string } | null>(null);
@@ -106,13 +128,18 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const isActiveRef = useRef(false);
   const mutedRef = useRef(false);
   const statusRef = useRef<VoiceStatus>('idle');
-  const engineModeRef = useRef<ConversationEngineMode>('live');
+  const engineModeRef = useRef<ConversationEngineMode>('continuous');
   const audioLevelRef = useRef(0);
   const sessionStartMsRef = useRef<number>(0);
   const messagesRef = useRef<TranscriptMessage[]>([]);
+  const sendGuidedTurnRef = useRef<(userText: string, isGreeting?: boolean) => Promise<void>>(
+    async () => {}
+  );
+  const startContinuousCycleRef = useRef<() => Promise<void>>(async () => {});
 
   // Live API WebSocket & Audio refs
   const wsRef = useRef<WebSocket | null>(null);
+  const wsConnectTimeoutRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -122,17 +149,49 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const liveAiChunksRef = useRef<string[]>([]);
   const liveAiTranscriptRef = useRef<string>('');
   const liveUserTranscriptRef = useRef<string>('');
-  const speakingTimeoutRef = useRef<number | null>(null);
 
-  // Guided Fallback Voice Pipeline refs
+  // Guided Continuous & Tap-to-Talk Voice Pipeline refs
   const guidedRecorderRef = useRef<MediaRecorder | null>(null);
   const guidedChunksRef = useRef<Blob[]>([]);
   const vadRafRef = useRef<number | null>(null);
   const vadAnalyserRef = useRef<AnalyserNode | null>(null);
   const vadSpeechStartedRef = useRef(false);
   const vadLastLoudTimeRef = useRef(0);
+  const manualStopSubmitRef = useRef(false);
 
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Pre-check backend capabilities (/api/health) so we never hang on Live WS when deployed on Vercel
+  useEffect(() => {
+    let cancelled = false;
+    const checkHealth = async () => {
+      try {
+        const health = await safeApiFetch<ServerHealthInfo>('/api/health', { timeoutMs: 8000 });
+        if (cancelled) return;
+        setServerHealth(health);
+        if (health.liveSupported && health.hasApiKey) {
+          setEngineMode('live');
+          engineModeRef.current = 'live';
+        } else {
+          setEngineMode('continuous');
+          engineModeRef.current = 'continuous';
+        }
+        if (!health.hasApiKey) {
+          setErrorBanner(
+            'The server is missing GEMINI_API_KEY. Add GEMINI_API_KEY in your environment variables to enable AI speaking.'
+          );
+        }
+      } catch {
+        if (cancelled) return;
+        setEngineMode('continuous');
+        engineModeRef.current = 'continuous';
+      }
+    };
+    void checkHealth();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -160,6 +219,13 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     return () => window.clearInterval(interval);
   }, [isActive]);
 
+  const clearLiveConnectTimeout = useCallback(() => {
+    if (wsConnectTimeoutRef.current !== null) {
+      window.clearTimeout(wsConnectTimeoutRef.current);
+      wsConnectTimeoutRef.current = null;
+    }
+  }, []);
+
   const stopLivePlaybackQueue = useCallback(() => {
     activeSourcesRef.current.forEach((src) => {
       try {
@@ -172,13 +238,11 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     if (outputCtxRef.current) {
       nextPlayTimeRef.current = outputCtxRef.current.currentTime;
     }
-    if (speakingTimeoutRef.current) {
-      window.clearTimeout(speakingTimeoutRef.current);
-      speakingTimeoutRef.current = null;
-    }
   }, []);
 
   const cleanupAudioAndSockets = useCallback(() => {
+    clearLiveConnectTimeout();
+
     if (vadRafRef.current) {
       cancelAnimationFrame(vadRafRef.current);
       vadRafRef.current = null;
@@ -193,6 +257,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     }
     guidedRecorderRef.current = null;
     vadAnalyserRef.current = null;
+    setIsTapRecording(false);
 
     if (processorRef.current) {
       try {
@@ -236,7 +301,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
     stopActiveAudioPlayback();
     audioLevelRef.current = 0;
-  }, [stopLivePlaybackQueue]);
+  }, [clearLiveConnectTimeout, stopLivePlaybackQueue]);
 
   useEffect(() => {
     return () => {
@@ -250,96 +315,138 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     async (messageId: string, userText: string) => {
       if (!userText || userText.trim().length < 3) return;
       try {
-        const res = await fetch('/api/analyze-turn', {
+        const data = await safeApiFetch<{ correction?: EnglishCorrection }>('/api/analyze-turn', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: {
             userText,
             level: profile.level,
             assameseHelp: profile.assameseHelp,
-          }),
+          },
+          timeoutMs: 18000,
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as { correction?: EnglishCorrection };
         if (data.correction?.hasMistake) {
           setMessages((prev) =>
             prev.map((m) => (m.id === messageId ? { ...m, correction: data.correction } : m))
           );
+          if (data.correction.mistakeCategory) {
+            onRecordMistake(data.correction.mistakeCategory);
+          }
         }
       } catch {
         // non-blocking enrichment
       }
     },
-    [profile.level, profile.assameseHelp]
+    [profile.level, profile.assameseHelp, onRecordMistake]
   );
 
   // Schedule 24kHz PCM audio chunk from Gemini Live API cleanly without gaps
-  const scheduleLiveAudioChunk = useCallback((base64Pcm: string) => {
-    if (!outputCtxRef.current) {
-      outputCtxRef.current = new AudioContext({ sampleRate: 24000 });
-      nextPlayTimeRef.current = outputCtxRef.current.currentTime;
-    }
-    const ctx = outputCtxRef.current;
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
-    }
-
-    const float32 = pcm16Base64ToFloat32(base64Pcm);
-    if (!float32.length) return;
-
-    // Compute RMS for live AI waveform animation
-    let sumSq = 0;
-    for (let i = 0; i < float32.length; i += 4) {
-      sumSq += float32[i] * float32[i];
-    }
-    const rms = Math.sqrt(sumSq / Math.max(1, float32.length / 4));
-    audioLevelRef.current = Math.min(1, rms * 4.5);
-
-    const buffer = ctx.createBuffer(1, float32.length, 24000);
-    buffer.copyToChannel(float32, 0);
-
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.playbackRate.value = Math.min(1.25, Math.max(0.8, profile.speechSpeed));
-    source.connect(ctx.destination);
-
-    const startTime = Math.max(ctx.currentTime + 0.02, nextPlayTimeRef.current);
-    source.start(startTime);
-    nextPlayTimeRef.current = startTime + buffer.duration / source.playbackRate.value;
-
-    activeSourcesRef.current.push(source);
-    source.onended = () => {
-      activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
-      if (activeSourcesRef.current.length === 0 && isActiveRef.current && statusRef.current === 'speaking') {
-        audioLevelRef.current = 0;
-        setStatus('listening');
+  const scheduleLiveAudioChunk = useCallback(
+    (base64Pcm: string) => {
+      if (!outputCtxRef.current) {
+        outputCtxRef.current = new AudioContext({ sampleRate: 24000 });
+        nextPlayTimeRef.current = outputCtxRef.current.currentTime;
       }
-    };
+      const ctx = outputCtxRef.current;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
 
-    setStatus('speaking');
-    liveAiChunksRef.current.push(base64Pcm);
-  }, [profile.speechSpeed]);
+      const float32 = pcm16Base64ToFloat32(base64Pcm);
+      if (!float32.length) return;
 
-  // ---------- GUIDED CONTINUOUS VOICE PIPELINE (Fallback + Manual Mode) ----------
-  const startGuidedListeningCycle = useCallback(async () => {
-    if (!isActiveRef.current || engineModeRef.current !== 'guided') return;
+      let sumSq = 0;
+      for (let i = 0; i < float32.length; i += 4) {
+        sumSq += float32[i] * float32[i];
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, float32.length / 4));
+      audioLevelRef.current = Math.min(1, rms * 4.5);
+
+      const buffer = ctx.createBuffer(1, float32.length, 24000);
+      buffer.copyToChannel(float32, 0);
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = Math.min(1.25, Math.max(0.8, profile.speechSpeed));
+      source.connect(ctx.destination);
+
+      const startTime = Math.max(ctx.currentTime + 0.02, nextPlayTimeRef.current);
+      source.start(startTime);
+      nextPlayTimeRef.current = startTime + buffer.duration / source.playbackRate.value;
+
+      activeSourcesRef.current.push(source);
+      source.onended = () => {
+        activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== source);
+        if (activeSourcesRef.current.length === 0 && isActiveRef.current && statusRef.current === 'speaking') {
+          audioLevelRef.current = 0;
+          setStatus('listening');
+        }
+      };
+
+      setStatus('speaking');
+      liveAiChunksRef.current.push(base64Pcm);
+    },
+    [profile.speechSpeed]
+  );
+
+  // Helper to obtain or reuse microphone stream
+  const ensureMicStream = useCallback(async (): Promise<MediaStream> => {
+    const current = micStreamRef.current;
+    if (current && current.getAudioTracks().some((t) => t.readyState === 'live')) {
+      return current;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    micStreamRef.current = stream;
+    return stream;
+  }, []);
+
+  // Process recorded audio blob via /api/transcribe -> sendGuidedTurnRef
+  const transcribeAndSendBlob = useCallback(async (blob: Blob, mimeType: string) => {
+    setStatus('thinking');
+    setLiveSubtitle('Listening carefully to what you said...');
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      const trData = await safeApiFetch<{ transcript?: string }>('/api/transcribe', {
+        method: 'POST',
+        body: { audioBase64, mimeType },
+        timeoutMs: 25000,
+      });
+
+      const spokenText = (trData.transcript || '').trim();
+      if (!spokenText) {
+        setLiveSubtitle('I could not hear words clearly—please speak again a little closer to the mic.');
+        setStatus('listening');
+        if (isActiveRef.current && engineModeRef.current === 'continuous') {
+          void startContinuousCycleRef.current();
+        }
+        return;
+      }
+
+      await sendGuidedTurnRef.current(spokenText, false);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Voice processing failed. Please try again.');
+      setStatus('listening');
+      if (isActiveRef.current && engineModeRef.current === 'continuous') {
+        window.setTimeout(() => void startContinuousCycleRef.current(), 1500);
+      }
+    }
+  }, []);
+
+  // ---------- CONTINUOUS VOICE PIPELINE (Hands-Free Auto-VAD) ----------
+  const startContinuousListeningCycle = useCallback(async () => {
+    if (!isActiveRef.current || engineModeRef.current !== 'continuous') return;
     if (mutedRef.current) {
       setStatus('listening');
       return;
     }
 
     try {
-      let stream = micStreamRef.current;
-      if (!stream || stream.getAudioTracks().every((t) => t.readyState === 'ended')) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-        micStreamRef.current = stream;
-      }
+      const stream = await ensureMicStream();
 
       if (!inputCtxRef.current || inputCtxRef.current.state === 'closed') {
         inputCtxRef.current = new AudioContext();
@@ -357,6 +464,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       const recorder = new MediaRecorder(stream, { mimeType });
       guidedChunksRef.current = [];
       vadSpeechStartedRef.current = false;
+      manualStopSubmitRef.current = false;
       vadLastLoudTimeRef.current = Date.now();
 
       recorder.ondataavailable = (e) => {
@@ -368,55 +476,35 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           cancelAnimationFrame(vadRafRef.current);
           vadRafRef.current = null;
         }
-        if (!isActiveRef.current || engineModeRef.current !== 'guided') return;
+        if (!isActiveRef.current || engineModeRef.current !== 'continuous') return;
+        if (mutedRef.current && !manualStopSubmitRef.current) {
+          setStatus('listening');
+          return;
+        }
 
         const blob = new Blob(guidedChunksRef.current, { type: mimeType });
-        if (blob.size < 600 || !vadSpeechStartedRef.current) {
-          // Restart listening quietly if silence/noise
-          if (isActiveRef.current) {
-            window.setTimeout(() => void startGuidedListeningCycle(), 250);
+        if (blob.size < 600 || (!vadSpeechStartedRef.current && !manualStopSubmitRef.current)) {
+          if (isActiveRef.current && !mutedRef.current) {
+            window.setTimeout(() => void startContinuousCycleRef.current(), 250);
           }
           return;
         }
 
-        setStatus('thinking');
-        setLiveSubtitle('Listening carefully to what you said...');
-        try {
-          const audioBase64 = await blobToBase64(blob);
-          const trRes = await fetch('/api/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64, mimeType }),
-          });
-          const trData = (await trRes.json()) as { transcript?: string; error?: string };
-          if (!trRes.ok) throw new Error(trData.error || 'Transcription error');
-
-          const spokenText = (trData.transcript || '').trim();
-          if (!spokenText) {
-            setLiveSubtitle('Didn’t catch that clearly—go ahead and try again.');
-            setStatus('listening');
-            if (isActiveRef.current) void startGuidedListeningCycle();
-            return;
-          }
-
-          await sendGuidedTurn(spokenText);
-        } catch (err) {
-          setErrorBanner(err instanceof Error ? err.message : 'Voice processing failed.');
-          setStatus('listening');
-          if (isActiveRef.current) {
-            window.setTimeout(() => void startGuidedListeningCycle(), 1200);
-          }
-        }
+        await transcribeAndSendBlob(blob, mimeType);
       };
 
       recorder.start(250);
       guidedRecorderRef.current = recorder;
       setStatus('listening');
 
-      // Automatic Voice Activity Detection (hands-free continuous conversation)
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
       const detectLoop = () => {
-        if (!isActiveRef.current || !vadAnalyserRef.current || guidedRecorderRef.current?.state !== 'recording') {
+        if (
+          !isActiveRef.current ||
+          engineModeRef.current !== 'continuous' ||
+          !vadAnalyserRef.current ||
+          guidedRecorderRef.current?.state !== 'recording'
+        ) {
           return;
         }
         vadAnalyserRef.current.getByteTimeDomainData(dataArray);
@@ -429,11 +517,10 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         audioLevelRef.current = mutedRef.current ? 0 : Math.min(1, rms * 5.2);
 
         const now = Date.now();
-        if (!mutedRef.current && rms > 0.024) {
+        if (!mutedRef.current && rms > 0.022) {
           vadSpeechStartedRef.current = true;
           vadLastLoudTimeRef.current = now;
         } else if (vadSpeechStartedRef.current && now - vadLastLoudTimeRef.current > 1650) {
-          // User finished a complete sentence -> auto-submit turn
           guidedRecorderRef.current?.stop();
           return;
         }
@@ -442,14 +529,77 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       };
       vadRafRef.current = requestAnimationFrame(detectLoop);
     } catch {
-      setErrorBanner('Microphone access was denied. Enable microphone permission in your browser settings or type below.');
+      setErrorBanner(
+        'Microphone access was denied. Allow microphone permission in your browser settings or type below.'
+      );
       setStatus('error');
     }
-  }, []);
+  }, [ensureMicStream, transcribeAndSendBlob]);
 
+  useEffect(() => {
+    startContinuousCycleRef.current = startContinuousListeningCycle;
+  }, [startContinuousListeningCycle]);
+
+  // ---------- TAP-TO-TALK RECORDING ----------
+  const handleTapToTalkToggle = useCallback(async () => {
+    if (statusRef.current === 'thinking' || statusRef.current === 'speaking') {
+      stopActiveAudioPlayback();
+    }
+
+    if (isTapRecording) {
+      setIsTapRecording(false);
+      if (guidedRecorderRef.current && guidedRecorderRef.current.state === 'recording') {
+        manualStopSubmitRef.current = true;
+        guidedRecorderRef.current.stop();
+      }
+      return;
+    }
+
+    setErrorBanner(null);
+    if (!isActiveRef.current) {
+      sessionStartMsRef.current = Date.now();
+      setIsActive(true);
+      isActiveRef.current = true;
+    }
+
+    try {
+      const stream = await ensureMicStream();
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      guidedChunksRef.current = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) guidedChunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        setIsTapRecording(false);
+        audioLevelRef.current = 0;
+        const blob = new Blob(guidedChunksRef.current, { type: mimeType });
+        if (blob.size < 450) {
+          setLiveSubtitle('Tap the microphone, speak your sentence, and tap again to send.');
+          setStatus('listening');
+          return;
+        }
+        await transcribeAndSendBlob(blob, mimeType);
+      };
+
+      recorder.start(200);
+      guidedRecorderRef.current = recorder;
+      setIsTapRecording(true);
+      setStatus('listening');
+      audioLevelRef.current = 0.45;
+      setLiveSubtitle('Recording... speak in English, Assamese, or Anglo-Assamese, then tap Stop to send.');
+    } catch {
+      setErrorBanner('Microphone access is needed for Tap-to-Talk, or you can type below.');
+      setStatus('error');
+    }
+  }, [ensureMicStream, isTapRecording, transcribeAndSendBlob]);
+
+  // ---------- SEND TURN (Continuous + Tap-to-Talk + Text Fallback) ----------
   const sendGuidedTurn = useCallback(
     async (userText: string, isGreeting = false) => {
       setErrorBanner(null);
+      setAudioNotice(null);
       setStatus('thinking');
 
       const userMsgId = `u_${Date.now()}`;
@@ -469,10 +619,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           text: m.text,
         }));
 
-        const res = await fetch('/api/converse', {
+        const data = await safeApiFetch<ConverseApiResponse>('/api/converse', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: {
             userMessage: userText,
             history: historyPayload,
             level: profile.level,
@@ -482,20 +631,25 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             interviewRole,
             challengePrompt,
             speechSpeed: profile.speechSpeed,
+            lessonTitle: activeLesson?.title,
+            lessonConcept: activeLesson?.conceptSummary,
+            commonMistakes: profile.commonMistakes || [],
             isGreeting,
-          }),
+          },
+          timeoutMs: 30000,
         });
 
-        const data = (await res.json()) as ConverseApiResponse;
-        if (!res.ok || !data.spokenReply) {
-          throw new Error(data.error || 'AI tutor could not reply right now.');
+        if (!data.spokenReply) {
+          throw new Error('SpeakUp AI returned an empty reply. Please try again.');
         }
 
-        // Attach correction card to user's message if applicable
         if (!isGreeting && data.correction?.hasMistake) {
           setMessages((prev) =>
             prev.map((m) => (m.id === userMsgId ? { ...m, correction: data.correction } : m))
           );
+          if (data.correction.mistakeCategory) {
+            onRecordMistake(data.correction.mistakeCategory);
+          }
         }
 
         const aiMsgId = `a_${Date.now()}`;
@@ -505,6 +659,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           text: data.spokenReply,
           timestamp: Date.now(),
           assameseHelper: data.assameseHelper?.trim() || undefined,
+          assameseScript: data.assameseScript?.trim() || undefined,
           suggestedVocab: data.suggestedVocab?.include ? data.suggestedVocab : undefined,
         };
         setMessages((prev) => [...prev, aiMsg]);
@@ -514,39 +669,40 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         setStatus('speaking');
         audioLevelRef.current = 0.55;
         try {
-          const ttsRes = await fetch('/api/tts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: data.spokenReply,
-              voiceName: profile.preferredVoice,
-              level: profile.level,
-              speechSpeed: profile.speechSpeed,
-            }),
+          const ttsRes = await speakTextWithTTS(data.spokenReply, {
+            voiceName: profile.preferredVoice,
+            level: profile.level,
+            speechSpeed: profile.speechSpeed,
+            language: 'english',
           });
-          const ttsData = (await ttsRes.json()) as { audioBase64?: string; mimeType?: string };
-          if (ttsRes.ok && ttsData.audioBase64) {
-            const mime = ttsData.mimeType || 'audio/wav';
-            setLastAiAudio({ base64: ttsData.audioBase64, mimeType: mime, text: data.spokenReply });
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === aiMsgId ? { ...m, audioBase64: ttsData.audioBase64, audioMimeType: mime } : m
-              )
-            );
-            await playBase64Audio(ttsData.audioBase64, mime, profile.speechSpeed);
-          }
-        } catch {
-          // If TTS fails transiently, keep subtitles visible and continue smoothly
+          setLastAiAudio({ base64: ttsRes.audioBase64, mimeType: ttsRes.mimeType, text: data.spokenReply });
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === aiMsgId
+                ? { ...m, audioBase64: ttsRes.audioBase64, audioMimeType: ttsRes.mimeType }
+                : m
+            )
+          );
+        } catch (ttsErr) {
+          setAudioNotice(
+            ttsErr instanceof Error
+              ? `Voice playback note: ${ttsErr.message}`
+              : 'Voice audio could not play automatically—tap Replay on the message.'
+          );
         }
 
         audioLevelRef.current = 0;
-        if (isActiveRef.current && engineModeRef.current === 'guided') {
-          void startGuidedListeningCycle();
+        if (isActiveRef.current && engineModeRef.current === 'continuous') {
+          void startContinuousCycleRef.current();
+        } else if (isActiveRef.current && engineModeRef.current === 'tap') {
+          setStatus('listening');
         } else {
           setStatus('idle');
         }
       } catch (err) {
-        setErrorBanner(err instanceof Error ? err.message : 'Something went wrong during the conversation.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'Something went wrong during the conversation.'
+        );
         setStatus(isActiveRef.current ? 'listening' : 'idle');
       }
     },
@@ -555,40 +711,73 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       profile.assameseHelp,
       profile.preferredVoice,
       profile.speechSpeed,
+      profile.commonMistakes,
       topic,
       sessionMode,
       interviewRole,
       challengePrompt,
-      startGuidedListeningCycle,
+      activeLesson?.title,
+      activeLesson?.conceptSummary,
+      onRecordMistake,
     ]
   );
 
-  // ---------- START LIVE API CONVERSATION (with automatic fallback to Guided Voice) ----------
+  useEffect(() => {
+    sendGuidedTurnRef.current = sendGuidedTurn;
+  }, [sendGuidedTurn]);
+
+  // ---------- FALLBACK FROM LIVE TO CONTINUOUS MODE ----------
+  const fallbackFromLiveToContinuous = useCallback(
+    (reason: string) => {
+      cleanupAudioAndSockets();
+      setEngineMode('continuous');
+      engineModeRef.current = 'continuous';
+      setAudioNotice(reason);
+      if (isActiveRef.current) {
+        setLiveSubtitle('Switched to Continuous Voice Mode—SpeakUp AI is greeting you...');
+        void sendGuidedTurnRef.current('', true);
+      }
+    },
+    [cleanupAudioAndSockets]
+  );
+
+  // ---------- START LIVE API CONVERSATION (with strict 8s timeout + Retry + fallback) ----------
   const startLiveSession = useCallback(async () => {
     setErrorBanner(null);
+    setAudioNotice(null);
+
+    if (serverHealth && !serverHealth.liveSupported) {
+      fallbackFromLiveToContinuous(
+        'Live WebSocket voice is not supported on serverless hosting—using Continuous Voice Mode instead.'
+      );
+      return;
+    }
+
     setStatus('connecting');
-    setLiveSubtitle('Connecting to SpeakUp AI Live Voice...');
+    setLiveSubtitle('Connecting to SpeakUp AI Live Voice (up to 8 seconds)...');
     setLiveUserDraft('');
     liveAiChunksRef.current = [];
     liveAiTranscriptRef.current = '';
     liveUserTranscriptRef.current = '';
 
     try {
-      // Request mic permission upfront
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      micStreamRef.current = stream;
+      const stream = await ensureMicStream();
 
       const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/live`);
       wsRef.current = ws;
 
       let connectedOnce = false;
+
+      // Enforce hard timeout so Connecting never hangs forever
+      clearLiveConnectTimeout();
+      wsConnectTimeoutRef.current = window.setTimeout(() => {
+        if (!connectedOnce && isActiveRef.current) {
+          fallbackFromLiveToContinuous(
+            'Live Voice connection timed out after 8 seconds. Switched automatically to Continuous Voice Mode.'
+          );
+        }
+      }, LIVE_CONNECT_TIMEOUT_MS);
 
       ws.onopen = () => {
         ws.send(
@@ -602,6 +791,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             assameseHelp: profile.assameseHelp,
             interviewRole,
             challengePrompt,
+            lessonTitle: activeLesson?.title,
+            lessonConcept: activeLesson?.conceptSummary,
+            commonMistakes: profile.commonMistakes || [],
           })
         );
       };
@@ -617,10 +809,10 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
           if (msg.type === 'connected') {
             connectedOnce = true;
+            clearLiveConnectTimeout();
             setStatus('thinking');
             setLiveSubtitle('SpeakUp AI is greeting you...');
 
-            // Start streaming 16kHz PCM microphone input
             const inputCtx = new AudioContext({ sampleRate: 16000 });
             inputCtxRef.current = inputCtx;
             const source = inputCtx.createMediaStreamSource(stream);
@@ -662,7 +854,6 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           }
 
           if (msg.type === 'outputTranscript' && msg.text) {
-            // If user just finished speaking, flush user transcript before AI speaks
             if (liveUserTranscriptRef.current.trim()) {
               const committedUser = liveUserTranscriptRef.current.trim();
               liveUserTranscriptRef.current = '';
@@ -739,15 +930,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           }
 
           if (msg.type === 'error') {
-            // Seamlessly switch to Guided Voice Pipeline if Live API is unavailable
-            console.warn('Live API unavailable, switching to Guided Voice mode:', msg.message);
-            cleanupAudioAndSockets();
-            setEngineMode('guided');
-            engineModeRef.current = 'guided';
-            setLiveSubtitle('Switched to Guided Voice Mode for reliable audio coaching.');
-            if (isActiveRef.current) {
-              void sendGuidedTurn('', true);
-            }
+            fallbackFromLiveToContinuous(
+              `Live Voice unavailable (${msg.message || 'connection error'}). Switched to Continuous Voice Mode.`
+            );
           }
         } catch {
           // ignore malformed ws frame
@@ -756,22 +941,21 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
       ws.onerror = () => {
         if (!connectedOnce && isActiveRef.current) {
-          cleanupAudioAndSockets();
-          setEngineMode('guided');
-          engineModeRef.current = 'guided';
-          void sendGuidedTurn('', true);
+          fallbackFromLiveToContinuous(
+            'Could not open Live Voice WebSocket. Switched automatically to Continuous Voice Mode.'
+          );
         }
       };
 
       ws.onclose = () => {
         if (!connectedOnce && isActiveRef.current) {
-          cleanupAudioAndSockets();
-          setEngineMode('guided');
-          engineModeRef.current = 'guided';
-          void sendGuidedTurn('', true);
+          fallbackFromLiveToContinuous(
+            'Live Voice closed before connecting. Switched automatically to Continuous Voice Mode.'
+          );
         }
       };
     } catch {
+      clearLiveConnectTimeout();
       setErrorBanner(
         'Microphone permission is required for voice conversations. Allow microphone access or type a sentence below to practice.'
       );
@@ -780,23 +964,29 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       setStatus('error');
     }
   }, [
+    serverHealth,
+    ensureMicStream,
+    clearLiveConnectTimeout,
+    fallbackFromLiveToContinuous,
     profile.level,
     profile.preferredVoice,
     profile.speechSpeed,
     profile.assameseHelp,
+    profile.commonMistakes,
     topic,
     sessionMode,
     interviewRole,
     challengePrompt,
+    activeLesson?.title,
+    activeLesson?.conceptSummary,
     analyzeUtteranceInBackground,
     scheduleLiveAudioChunk,
     stopLivePlaybackQueue,
-    cleanupAudioAndSockets,
-    sendGuidedTurn,
   ]);
 
   const handleStartConversation = async () => {
     setErrorBanner(null);
+    setAudioNotice(null);
     setMessages([]);
     setLastAiAudio(null);
     setElapsedSeconds(0);
@@ -809,8 +999,20 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     if (engineMode === 'live') {
       await startLiveSession();
     } else {
-      await sendGuidedTurn('', true);
+      await sendGuidedTurnRef.current('', true);
     }
+  };
+
+  const handleRetryLive = async () => {
+    cleanupAudioAndSockets();
+    setEngineMode('live');
+    engineModeRef.current = 'live';
+    if (!isActiveRef.current) {
+      sessionStartMsRef.current = Date.now();
+      setIsActive(true);
+      isActiveRef.current = true;
+    }
+    await startLiveSession();
   };
 
   const handleEndConversation = async () => {
@@ -841,54 +1043,78 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     const next = !muted;
     setMuted(next);
     mutedRef.current = next;
-    if (engineMode === 'guided' && isActive) {
+    if (engineMode === 'continuous' && isActive) {
       if (next && guidedRecorderRef.current?.state === 'recording') {
         vadSpeechStartedRef.current = false;
+        manualStopSubmitRef.current = false;
         guidedRecorderRef.current.stop();
       } else if (!next && status === 'listening') {
-        void startGuidedListeningCycle();
+        void startContinuousCycleRef.current();
       }
     }
   };
 
-  const handleReplayLastAi = async () => {
-    if (isReplaying) return;
+  const handleReplayLastAi = async (speed: number, speedTag: 'slow' | 'normal') => {
+    if (replayingSpeed) return;
     const latestAi = [...messages].reverse().find((m) => m.role === 'ai');
     if (!lastAiAudio && !latestAi) return;
 
-    setIsReplaying(true);
+    setReplayingSpeed(speedTag);
     try {
       if (lastAiAudio?.base64) {
-        await playBase64Audio(lastAiAudio.base64, lastAiAudio.mimeType, profile.speechSpeed);
+        await playBase64Audio(lastAiAudio.base64, lastAiAudio.mimeType, speed);
       } else if (latestAi) {
         const res = await speakTextWithTTS(latestAi.text, {
           voiceName: profile.preferredVoice,
           level: profile.level,
-          speechSpeed: profile.speechSpeed,
+          speechSpeed: speed,
+          language: 'english',
         });
         setLastAiAudio({ base64: res.audioBase64, mimeType: res.mimeType, text: latestAi.text });
       }
     } catch {
       setErrorBanner('Could not replay the AI voice right now.');
     } finally {
-      setIsReplaying(false);
+      setReplayingSpeed(null);
     }
   };
 
-  const handleSpeakPhrase = async (id: string, text: string, existingAudio?: string, existingMime?: string) => {
+  const handleSpeakPhrase = async (
+    id: string,
+    text: string,
+    speed: number,
+    existingAudio?: string,
+    existingMime?: string
+  ) => {
     setPlayingId(id);
+    setAudioNotice(null);
     try {
       if (existingAudio) {
-        await playBase64Audio(existingAudio, existingMime || 'audio/wav', profile.speechSpeed);
+        await playBase64Audio(existingAudio, existingMime || 'audio/wav', speed);
       } else {
         await speakTextWithTTS(text, {
           voiceName: profile.preferredVoice,
           level: profile.level,
-          speechSpeed: profile.speechSpeed,
+          speechSpeed: speed,
+          language: 'english',
         });
       }
-    } catch {
-      // ignore playback error
+    } catch (err) {
+      setAudioNotice(err instanceof Error ? err.message : 'Could not play English audio.');
+    } finally {
+      setPlayingId(null);
+    }
+  };
+
+  const handleSpeakAssamese = async (id: string, assameseText: string) => {
+    setPlayingId(id);
+    setAudioNotice(null);
+    try {
+      const res = await speakAssameseWithFallback(assameseText, {
+        voiceName: profile.preferredVoice,
+        speechSpeed: 0.9,
+      });
+      if (res.note) setAudioNotice(res.note);
     } finally {
       setPlayingId(null);
     }
@@ -909,24 +1135,27 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       return;
     }
 
-    // Works even before pressing Start (auto-activates Guided session smoothly)
     if (!isActive) {
       sessionStartMsRef.current = Date.now();
       setIsActive(true);
       isActiveRef.current = true;
-      setEngineMode('guided');
-      engineModeRef.current = 'guided';
+      if (engineMode === 'live') {
+        setEngineMode('continuous');
+        engineModeRef.current = 'continuous';
+      }
     } else if (guidedRecorderRef.current?.state === 'recording') {
       vadSpeechStartedRef.current = false;
+      manualStopSubmitRef.current = false;
       guidedRecorderRef.current.stop();
     }
 
-    await sendGuidedTurn(content, false);
+    await sendGuidedTurnRef.current(content, false);
   };
 
-  const handleSendCurrentGuidedRecording = () => {
-    if (engineMode === 'guided' && guidedRecorderRef.current?.state === 'recording') {
+  const handleSendCurrentContinuousRecording = () => {
+    if (engineMode === 'continuous' && guidedRecorderRef.current?.state === 'recording') {
       vadSpeechStartedRef.current = true;
+      manualStopSubmitRef.current = true;
       guidedRecorderRef.current.stop();
     }
   };
@@ -945,13 +1174,21 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const statusLabel: Record<VoiceStatus, string> = {
     idle: 'Ready to speak',
     connecting: 'Connecting...',
-    listening: muted ? 'Microphone muted' : 'Listening',
+    listening:
+      engineMode === 'tap'
+        ? isTapRecording
+          ? 'Recording — Tap to Send'
+          : 'Tap mic to speak'
+        : muted
+          ? 'Microphone paused'
+          : 'Listening',
     thinking: 'Thinking',
     speaking: 'Speaking',
     error: 'Microphone needed',
   };
 
-  const currentLevelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[1];
+  const currentLevelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
+  const recommendedLesson = getNextRecommendedLesson(profile.completedLessons || [], profile.level);
 
   return (
     <div className="space-y-6 pb-8">
@@ -966,17 +1203,25 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                 Let&apos;s Speak English!
               </h1>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                Your personal AI English speaking partner.
+                Speak in English, Assamese, or Anglo-Assamese—your patient AI teacher guides every sentence.
               </p>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onOpenAssessment}
-                className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors whitespace-nowrap"
+                onClick={onOpenTodaysLesson}
+                className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors whitespace-nowrap flex items-center gap-1.5"
               >
-                Assess My Level
+                <BookOpen className="w-3.5 h-3.5" />
+                Today&apos;s Lesson
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAssessment}
+                className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                Check Level
               </button>
               <button
                 type="button"
@@ -993,16 +1238,25 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           {/* Unboxed Session Metadata Strip */}
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span className="font-medium text-slate-700 dark:text-slate-200">
-              {currentLevelMeta.label} Level
+              {currentLevelMeta.shortLabel}
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              {sessionMode === 'interview'
-                ? `Interview: ${interviewRole || 'General'}`
-                : `Topic: ${topic}`}
+              {activeLesson
+                ? `Lesson: ${activeLesson.shortTitle}`
+                : sessionMode === 'interview'
+                  ? `Interview: ${interviewRole || 'General'}`
+                  : `Topic: ${topic}`}
             </span>
             <span aria-hidden="true">·</span>
-            <span>Voice: {profile.preferredVoice}</span>
+            <span>
+              Mode:{' '}
+              {engineMode === 'live'
+                ? 'Live Voice'
+                : engineMode === 'continuous'
+                  ? 'Continuous'
+                  : 'Tap-to-Talk'}
+            </span>
             {isActive && (
               <>
                 <span aria-hidden="true">·</span>
@@ -1013,34 +1267,85 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             )}
           </div>
 
+          {/* Voice Mode Quick Switcher (disabled while live session active) */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+              <button
+                type="button"
+                disabled={isActive || (serverHealth !== null && !serverHealth.liveSupported)}
+                onClick={() => setEngineMode('live')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  engineMode === 'live'
+                    ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Live Voice
+              </button>
+              <button
+                type="button"
+                disabled={isActive}
+                onClick={() => setEngineMode('continuous')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  engineMode === 'continuous'
+                    ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Continuous
+              </button>
+              <button
+                type="button"
+                disabled={isActive}
+                onClick={() => setEngineMode('tap')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap disabled:opacity-45 ${
+                  engineMode === 'tap'
+                    ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Tap-to-Talk
+              </button>
+            </div>
+
+            {serverHealth && !serverHealth.liveSupported && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Continuous &amp; Tap-to-Talk active on serverless host
+              </span>
+            )}
+          </div>
+
           {/* Expandable Tutor Settings Drawer */}
           {showSettings && (
-            <div className="mt-5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-4 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                    Learning Level
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {LEARNING_LEVELS.map((lvl) => (
-                      <button
-                        key={lvl.id}
-                        type="button"
-                        onClick={() =>
-                          onUpdatePreferences({ level: lvl.id, speechSpeed: lvl.defaultSpeed })
-                        }
-                        className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                          profile.level === lvl.id
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                        }`}
-                      >
-                        {lvl.label}
-                      </button>
-                    ))}
-                  </div>
+            <div className="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/70 p-4 space-y-4">
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                  English Learning Level
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {LEARNING_LEVELS.map((lvl) => (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdatePreferences({ level: lvl.id, speechSpeed: lvl.defaultSpeed })
+                      }
+                      className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        profile.level === lvl.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                      }`}
+                    >
+                      {lvl.badge}
+                    </button>
+                  ))}
                 </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {currentLevelMeta.label}: {currentLevelMeta.description}
+                </p>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700/60">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                     Conversation Topic
@@ -1079,98 +1384,65 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                     </button>
                   </div>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-700/60">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                    AI Tutor Voice
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {AI_VOICES.map((v) => (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => onUpdatePreferences({ preferredVoice: v.id })}
-                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                          profile.preferredVoice === v.id
-                            ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        {v.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                      Speaking Pace
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                      AI Tutor Voice
                     </label>
-                    <span className="text-xs font-mono-num text-indigo-600 dark:text-indigo-400">
-                      {profile.speechSpeed.toFixed(2)}x
-                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {AI_VOICES.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => onUpdatePreferences({ preferredVoice: v.id })}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                            profile.preferredVoice === v.id
+                              ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {v.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={0.8}
-                    max={1.2}
-                    step={0.05}
-                    value={profile.speechSpeed}
-                    onChange={(e) => onUpdatePreferences({ speechSpeed: Number(e.target.value) })}
-                    className="w-full accent-indigo-600"
-                  />
-                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>Slow</span>
-                    <span>Natural</span>
-                    <span>Fluent</span>
-                  </div>
-                </div>
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700/60">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                  Voice Engine
-                </span>
-                <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900">
-                  <button
-                    type="button"
-                    disabled={isActive}
-                    onClick={() => setEngineMode('live')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      engineMode === 'live'
-                        ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Gemini Live (Real-Time)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isActive}
-                    onClick={() => setEngineMode('guided')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
-                      engineMode === 'guided'
-                        ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Guided Voice (Turn-by-Turn)
-                  </button>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        Speaking Speed
+                      </label>
+                      <span className="text-xs font-mono-num text-indigo-600 dark:text-indigo-400">
+                        {profile.speechSpeed.toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.8}
+                      max={1.15}
+                      step={0.05}
+                      value={profile.speechSpeed}
+                      onChange={(e) => onUpdatePreferences({ speechSpeed: Number(e.target.value) })}
+                      className="w-full accent-indigo-600"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Slow (0.8x)</span>
+                      <span>Normal (1.0x)</span>
+                      <span>Fluent</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
           {/* Central Focal Anchor: Status + Animated Microphone + Waveform */}
-          <div className="my-7 flex flex-col items-center text-center">
-            {/* Explicit Conversation Status Indicator (Icon + Text, never hue-only) */}
+          <div className="my-6 flex flex-col items-center text-center">
             <div
               role="status"
               aria-live="polite"
-              className="mb-5 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200"
+              className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200"
             >
               {status === 'listening' && !muted && (
                 <Mic className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -1184,12 +1456,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               {status === 'speaking' && (
                 <Volume2 className="w-4 h-4 text-violet-600 dark:text-violet-400" />
               )}
-              {status === 'idle' && (
-                <Headphones className="w-4 h-4 text-slate-400" />
-              )}
-              {status === 'error' && (
-                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-              )}
+              {status === 'idle' && <Headphones className="w-4 h-4 text-slate-400" />}
+              {status === 'error' && <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />}
               <span>{statusLabel[status]}</span>
             </div>
 
@@ -1199,19 +1467,11 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                 <span
                   aria-hidden="true"
                   className={`absolute h-36 w-36 rounded-full opacity-20 animate-ping ${
-                    status === 'speaking' ? 'bg-violet-500' : 'bg-indigo-500'
-                  }`}
-                />
-              )}
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className={`absolute h-32 w-32 rounded-full transition-transform duration-300 ${
                     status === 'speaking'
-                      ? 'bg-violet-500/15 scale-105'
-                      : status === 'listening' && !muted
-                        ? 'bg-indigo-500/15 scale-100'
-                        : 'bg-slate-400/10 scale-95'
+                      ? 'bg-violet-500'
+                      : isTapRecording
+                        ? 'bg-rose-500'
+                        : 'bg-indigo-500'
                   }`}
                 />
               )}
@@ -1219,33 +1479,43 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               <button
                 type="button"
                 onClick={
-                  !isActive
-                    ? handleStartConversation
-                    : engineMode === 'guided' && status === 'listening'
-                      ? handleSendCurrentGuidedRecording
-                      : handleToggleMute
+                  engineMode === 'tap'
+                    ? () => void handleTapToTalkToggle()
+                    : !isActive
+                      ? () => void handleStartConversation()
+                      : engineMode === 'continuous' && status === 'listening' && !muted
+                        ? handleSendCurrentContinuousRecording
+                        : handleToggleMute
                 }
                 aria-label={
-                  !isActive
-                    ? 'Start Conversation'
-                    : muted
-                      ? 'Unmute microphone'
-                      : engineMode === 'guided' && status === 'listening'
-                        ? 'Finish speaking and send'
-                        : 'Mute microphone'
+                  engineMode === 'tap'
+                    ? isTapRecording
+                      ? 'Stop recording and send'
+                      : 'Tap to speak'
+                    : !isActive
+                      ? 'Start Conversation'
+                      : muted
+                        ? 'Resume microphone'
+                        : engineMode === 'continuous' && status === 'listening'
+                          ? 'Finish speaking and send'
+                          : 'Pause microphone'
                 }
                 className={`relative z-10 h-28 w-28 sm:h-32 sm:w-32 rounded-full flex flex-col items-center justify-center gap-1.5 text-white shadow-xl transition-transform duration-200 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600 ${
-                  !isActive
-                    ? 'bg-gradient-to-br from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-indigo-600/30'
-                    : muted
-                      ? 'bg-slate-700 dark:bg-slate-700 shadow-slate-900/20'
-                      : status === 'speaking'
-                        ? 'bg-gradient-to-br from-violet-600 to-blue-600 shadow-violet-600/30'
-                        : 'bg-gradient-to-br from-indigo-600 to-blue-600 shadow-indigo-600/35'
+                  isTapRecording
+                    ? 'bg-rose-600 shadow-rose-600/35'
+                    : !isActive
+                      ? 'bg-gradient-to-br from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-indigo-600/30'
+                      : muted
+                        ? 'bg-slate-700 shadow-slate-900/20'
+                        : status === 'speaking'
+                          ? 'bg-gradient-to-br from-violet-600 to-blue-600 shadow-violet-600/30'
+                          : 'bg-gradient-to-br from-indigo-600 to-blue-600 shadow-indigo-600/35'
                 }`}
               >
                 {status === 'connecting' || status === 'thinking' ? (
                   <Loader2 className="w-10 h-10 animate-spin" />
+                ) : isTapRecording ? (
+                  <Square className="w-9 h-9 fill-current" />
                 ) : muted ? (
                   <MicOff className="w-10 h-10" />
                 ) : status === 'speaking' ? (
@@ -1254,21 +1524,25 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                   <Mic className="w-10 h-10" />
                 )}
                 <span className="text-[11px] font-semibold tracking-tight">
-                  {!isActive
-                    ? 'Tap to Start'
-                    : muted
-                      ? 'Muted'
-                      : status === 'speaking'
-                        ? 'AI Speaking'
-                        : engineMode === 'guided' && status === 'listening'
-                          ? 'Tap to Send'
-                          : 'Live Mic'}
+                  {engineMode === 'tap'
+                    ? isTapRecording
+                      ? 'Tap to Send'
+                      : 'Tap to Speak'
+                    : !isActive
+                      ? 'Start Speaking'
+                      : muted
+                        ? 'Paused'
+                        : status === 'speaking'
+                          ? 'AI Speaking'
+                          : engineMode === 'continuous' && status === 'listening'
+                            ? 'Listening...'
+                            : 'Live Mic'}
                 </span>
               </button>
             </div>
 
             {/* Live Waveform Visualizer */}
-            <div className="w-full mt-5">
+            <div className="w-full mt-4">
               <AudioWaveform status={status} levelRef={audioLevelRef} muted={muted} />
             </div>
 
@@ -1280,18 +1554,20 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                   : liveSubtitle
                     ? liveSubtitle
                     : isActive
-                      ? 'Speak naturally in English, Assamese, or Anglo-Assamese—SpeakUp AI is listening.'
-                      : 'Press Start Conversation to hear SpeakUp AI greet you and begin speaking naturally.'}
+                      ? engineMode === 'tap'
+                        ? 'Tap the microphone button, speak your sentence, then tap Stop to send.'
+                        : 'Speak naturally in English, Assamese, or Anglo-Assamese—SpeakUp AI is listening.'
+                      : 'Press Start Conversation to hear SpeakUp AI greet you, or pick a starter below.'}
               </p>
             </div>
           </div>
 
           {/* Primary Conversation Controls Row */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {!isActive ? (
               <button
                 type="button"
-                onClick={handleStartConversation}
+                onClick={() => void handleStartConversation()}
                 className="min-h-[46px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition-colors flex items-center gap-2 whitespace-nowrap"
               >
                 <Mic className="w-4 h-4" />
@@ -1299,94 +1575,170 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               </button>
             ) : (
               <>
+                {engineMode !== 'tap' && (
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                      muted
+                        ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {muted ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                    {muted ? 'Resume Mic' : 'Pause Mic'}
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleToggleMute}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium border transition-colors flex items-center gap-2 whitespace-nowrap ${
-                    muted
-                      ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
+                  onClick={() => void handleReplayLastAi(0.8, 'slow')}
+                  disabled={replayingSpeed !== null || (!lastAiAudio && !messages.some((m) => m.role === 'ai'))}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  {muted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  {muted ? 'Unmute' : 'Mute'}
+                  <RotateCcw className={`w-3.5 h-3.5 ${replayingSpeed === 'slow' ? 'animate-spin' : ''}`} />
+                  Slow (0.8x)
                 </button>
 
                 <button
                   type="button"
-                  onClick={handleReplayLastAi}
-                  disabled={isReplaying || (!lastAiAudio && !messages.some((m) => m.role === 'ai'))}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 transition-colors flex items-center gap-2 whitespace-nowrap"
+                  onClick={() => void handleReplayLastAi(1.0, 'normal')}
+                  disabled={replayingSpeed !== null || (!lastAiAudio && !messages.some((m) => m.role === 'ai'))}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-45 transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <RotateCcw className={`w-4 h-4 ${isReplaying ? 'animate-spin' : ''}`} />
-                  Replay AI
+                  <RotateCcw className={`w-3.5 h-3.5 ${replayingSpeed === 'normal' ? 'animate-spin' : ''}`} />
+                  Normal
                 </button>
 
                 <button
                   type="button"
-                  onClick={handleEndConversation}
-                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors flex items-center gap-2 whitespace-nowrap"
+                  onClick={() => void handleEndConversation()}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <PhoneOff className="w-4 h-4" />
-                  End Conversation
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  End &amp; Save
                 </button>
               </>
             )}
           </div>
 
-          {errorBanner && (
-            <div
-              role="alert"
-              className="mt-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 text-sm text-rose-700 dark:text-rose-300 flex items-start gap-2.5"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorBanner}</span>
+          {audioNotice && (
+            <div className="mt-4 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+              <span>{audioNotice}</span>
+              {serverHealth?.liveSupported && engineMode !== 'live' && (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryLive()}
+                  className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Retry Live Voice
+                </button>
+              )}
             </div>
           )}
 
-          {/* Quick-Try Anglo-Assamese & Practice Examples when Idle */}
+          {errorBanner && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 text-sm text-rose-700 dark:text-rose-300 flex items-start justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorBanner(null)}
+                className="text-xs font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Quick-Try Starters & Resume Learning Prompt when Idle */}
           {!isActive && messages.length === 0 && (
-            <div className="mt-6 pt-5 border-t border-slate-200/80 dark:border-slate-800">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2.5">
-                Try speaking or tap a starter (English, Assamese &amp; Anglo-Assamese supported)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {ANGLO_ASSAMESE_EXAMPLES.map((ex) => (
-                  <button
-                    key={ex.label}
-                    type="button"
-                    onClick={() => void handleSendTextMessage(ex.text)}
-                    className="text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5 transition-colors"
-                  >
-                    <span className="block text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                      {ex.label}
-                    </span>
-                    <span className="block text-xs text-slate-700 dark:text-slate-200 mt-0.5 truncate">
-                      “{ex.text}”
-                    </span>
-                  </button>
-                ))}
+            <div className="mt-6 pt-5 border-t border-slate-200/80 dark:border-slate-800 space-y-4">
+              {/* Next Recommended Lesson quick bar */}
+              <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/60 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                    Next Step in Your Learning Path · Lesson {recommendedLesson.order}
+                  </p>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    {recommendedLesson.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenTodaysLesson}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                >
+                  Resume Lesson
+                </button>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                  Try speaking or tap a starter (Assamese, Anglo-Assamese &amp; Beginner English)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ANGLO_ASSAMESE_EXAMPLES.map((ex) => (
+                    <button
+                      key={ex.label}
+                      type="button"
+                      onClick={() => void handleSendTextMessage(ex.text)}
+                      className="text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5 transition-colors"
+                    >
+                      <span className="block text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                        {ex.label}
+                      </span>
+                      <span className="block text-xs text-slate-700 dark:text-slate-200 mt-0.5 truncate">
+                        “{ex.text}”
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+                  Smart Daily Conversation Prompts
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {SMART_CONVERSATION_STARTERS.map((s) => (
+                    <button
+                      key={s.label}
+                      type="button"
+                      onClick={() => void handleSendTextMessage(s.text)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400 text-xs text-slate-700 dark:text-slate-300 transition-colors"
+                    >
+                      {s.text}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
         </section>
 
         {/* Right / Live Conversation Transcript & Inline Coaching Panel */}
-        <section className="xl:col-span-5 flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden min-h-[420px] xl:max-h-[720px]">
+        <section className="xl:col-span-5 flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden min-h-[420px] xl:max-h-[760px]">
           <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Live Transcript &amp; Coaching
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Natural corrections appear automatically as you speak
+                Natural corrections &amp; Assamese support appear automatically
               </p>
             </div>
             {messages.length > 0 && !isActive && (
               <button
                 type="button"
-                onClick={handleReplayLastAi}
-                disabled={isReplaying}
+                onClick={() => void handleReplayLastAi(1.0, 'normal')}
+                disabled={replayingSpeed !== null}
                 className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap"
               >
                 Replay Last
@@ -1402,7 +1754,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                   Your conversation transcript will appear here
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-xs leading-relaxed">
-                  Speak freely in English, Assamese, Anglo-Assamese, or Hindi. SpeakUp AI replies aloud in natural English and shows gentle grammar upgrades here.
+                  Speak freely in Assamese, Anglo-Assamese, broken English, or Hindi. SpeakUp AI replies aloud in clear English and explains mistakes gently in Assamese.
                 </p>
               </div>
             ) : (
@@ -1414,17 +1766,31 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                     }`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                      className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                         msg.role === 'user'
                           ? 'bg-indigo-600 text-white rounded-br-md'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-md'
                       }`}
                     >
                       <p>{msg.text}</p>
-                      {msg.assameseHelper && (
-                        <p className="mt-2 pt-2 border-t border-slate-200/80 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
-                          Assamese note: {msg.assameseHelper}
-                        </p>
+                      {(msg.assameseHelper || msg.assameseScript) && (
+                        <div className="mt-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-700 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                          {msg.assameseHelper && <p>Assamese: {msg.assameseHelper}</p>}
+                          {msg.assameseScript && <p className="text-slate-500 dark:text-slate-400">{msg.assameseScript}</p>}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSpeakAssamese(
+                                `as_${msg.id}`,
+                                msg.assameseScript || msg.assameseHelper || ''
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:underline pt-0.5"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            {playingId === `as_${msg.id}` ? 'Playing Assamese...' : 'Hear Assamese'}
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -1433,12 +1799,22 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            void handleSpeakPhrase(msg.id, msg.text, msg.audioBase64, msg.audioMimeType)
+                            void handleSpeakPhrase(`slow_${msg.id}`, msg.text, 0.8, msg.audioBase64, msg.audioMimeType)
                           }
                           className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center gap-1 transition-colors"
                         >
                           <Volume2 className="w-3.5 h-3.5" />
-                          {playingId === msg.id ? 'Playing...' : 'Replay'}
+                          {playingId === `slow_${msg.id}` ? 'Playing...' : 'Slow (0.8x)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSpeakPhrase(msg.id, msg.text, 1.0, msg.audioBase64, msg.audioMimeType)
+                          }
+                          className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center gap-1 transition-colors"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          {playingId === msg.id ? 'Playing...' : 'Normal'}
                         </button>
                       </div>
                     )}
@@ -1447,18 +1823,30 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                   {/* Intelligent English Correction Coaching Card */}
                   {msg.correction?.hasMistake && (
                     <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-900/70 bg-indigo-50/70 dark:bg-indigo-950/35 p-3.5 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-2 text-indigo-800 dark:text-indigo-300 font-semibold">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-indigo-800 dark:text-indigo-300 font-semibold">
                         <span>More natural English · {msg.correction.detectedLanguage}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSpeakPhrase(`corr_${msg.id}`, msg.correction!.corrected)
-                          }
-                          className="flex items-center gap-1 text-indigo-700 dark:text-indigo-300 hover:underline whitespace-nowrap"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                          Hear it
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSpeakPhrase(`corr_slow_${msg.id}`, msg.correction!.corrected, 0.8)
+                            }
+                            className="flex items-center gap-1 text-indigo-700 dark:text-indigo-300 hover:underline whitespace-nowrap"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            Slow
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSpeakPhrase(`corr_${msg.id}`, msg.correction!.corrected, 1.0)
+                            }
+                            className="flex items-center gap-1 text-indigo-700 dark:text-indigo-300 hover:underline whitespace-nowrap"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            Hear it
+                          </button>
+                        </div>
                       </div>
                       <p className="text-sm font-semibold text-slate-900 dark:text-white">
                         “{msg.correction.corrected}”
@@ -1472,14 +1860,36 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                       <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
                         {msg.correction.explanation}
                       </p>
-                      {msg.correction.assameseTip && (
-                        <p className="text-slate-600 dark:text-slate-300">
-                          Assamese tip: {msg.correction.assameseTip}
-                        </p>
+                      {(msg.correction.assameseTip || msg.correction.assameseScript) && (
+                        <div className="pt-1 border-t border-indigo-200/60 dark:border-indigo-900/60 space-y-1">
+                          {msg.correction.assameseTip && (
+                            <p className="text-slate-700 dark:text-slate-300">
+                              Assamese tip: {msg.correction.assameseTip}
+                            </p>
+                          )}
+                          {msg.correction.assameseScript && (
+                            <p className="text-slate-500 dark:text-slate-400">
+                              {msg.correction.assameseScript}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSpeakAssamese(
+                                `corr_as_${msg.id}`,
+                                msg.correction!.assameseScript || msg.correction!.assameseTip || ''
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            {playingId === `corr_as_${msg.id}` ? 'Playing Assamese...' : 'Hear Assamese Tip'}
+                          </button>
+                        </div>
                       )}
                       {msg.correction.shouldRepeat && (
                         <p className="font-medium text-indigo-700 dark:text-indigo-300">
-                          Try saying the corrected sentence out loud once to lock it in.
+                          Try repeating the corrected sentence out loud once!
                         </p>
                       )}
                     </div>
@@ -1537,7 +1947,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               type="text"
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
-              placeholder="Or type in English / Anglo-Assamese..."
+              placeholder="Or type in English, Assamese, or Anglo-Assamese..."
               className="flex-1 min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button

@@ -1,15 +1,26 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   ChevronDown,
   ChevronUp,
   Flame,
   History,
   Mic,
+  Play,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
-import { LEARNING_LEVELS } from '../data/curriculum';
-import { DailyProgressRecord, SpeakingSessionRecord, UserProfile } from '../types';
+import {
+  getNextRecommendedLesson,
+  LEARNING_LEVELS,
+  LESSON_CURRICULUM,
+} from '../data/curriculum';
+import {
+  DailyProgressRecord,
+  LessonUnit,
+  SpeakingSessionRecord,
+  UserProfile,
+} from '../types';
 
 interface ProgressHistoryViewProps {
   activeTab: 'progress' | 'history';
@@ -21,6 +32,8 @@ interface ProgressHistoryViewProps {
   masteredVocabCount: number;
   onOpenAssessment: () => void;
   onStartSpeaking: () => void;
+  onResumeLesson: (lesson: LessonUnit) => void;
+  onOpenLearningPath: () => void;
   onDeleteSession: (sessionId: string) => Promise<void>;
 }
 
@@ -34,11 +47,12 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
   masteredVocabCount,
   onOpenAssessment,
   onStartSpeaking,
+  onResumeLesson,
+  onOpenLearningPath,
   onDeleteSession,
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // Build 7-day rolling window chart data
   const last7Days = useMemo(() => {
     const map = new Map(dailyLogs.map((l) => [l.date, l]));
     const days: { date: string; label: string; minutes: number; sessions: number }[] = [];
@@ -61,7 +75,10 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
   }, [dailyLogs]);
 
   const maxMinutes = Math.max(10, ...last7Days.map((d) => d.minutes));
-  const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[1];
+  const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
+  const nextLesson = getNextRecommendedLesson(profile.completedLessons || [], profile.level);
+  const completedCount = (profile.completedLessons || []).length;
+  const totalLessons = LESSON_CURRICULUM.length;
 
   const formatDuration = (sec: number) => {
     if (sec < 60) return `${sec}s`;
@@ -70,16 +87,19 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
     return `${m}m ${s}s`;
   };
 
+  const getLevelBadge = (levelId: string) =>
+    LEARNING_LEVELS.find((l) => l.id === levelId)?.badge || levelId;
+
   return (
     <div className="space-y-6 pb-8 max-w-5xl">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {activeTab === 'progress' ? 'Daily Progress' : 'Learning History'}
+            {activeTab === 'progress' ? 'My Progress & Memory' : 'Learning History'}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {activeTab === 'progress'
-              ? 'Track your speaking consistency, fluency milestones, and vocabulary growth.'
+              ? 'Track your lessons completed, speaking streak, vocabulary learned, and grammar patterns to revise.'
               : 'Review your past speaking conversations, session summaries, and transcripts.'}
           </p>
         </div>
@@ -95,7 +115,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            Daily Progress
+            Progress
           </button>
           <button
             type="button"
@@ -107,38 +127,78 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
             }`}
           >
             <History className="w-3.5 h-3.5" />
-            Learning History
+            History
           </button>
         </div>
       </div>
 
       {activeTab === 'progress' ? (
         <div className="space-y-6">
-          {/* 4-column KPI strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Next Recommended Lesson / Resume Learning Card */}
+          <div className="rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/80 dark:border-indigo-900/60 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                Next Recommended Lesson · {levelMeta.shortLabel}
+              </p>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                Lesson {nextLesson.order}: {nextLesson.title}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl">
+                {nextLesson.conceptSummary}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenLearningPath}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <BookOpen className="w-4 h-4" />
+                Full Roadmap
+              </button>
+              <button
+                type="button"
+                onClick={() => onResumeLesson(nextLesson)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                Resume Learning
+              </button>
+            </div>
+          </div>
+
+          {/* 5-metric KPI grid */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Streak</p>
-              <p className="mt-2 text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Lessons Completed</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-indigo-600 dark:text-indigo-400 flex items-baseline gap-1">
+                {completedCount}
+                <span className="text-xs font-sans font-normal text-slate-500">/ {totalLessons}</span>
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Learning Streak</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
                 {profile.streakDays}
                 <span className="text-xs font-sans font-normal text-slate-500">days</span>
               </p>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Speaking Time</p>
-              <p className="mt-2 text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
                 {profile.totalMinutes}
                 <span className="text-xs font-sans font-normal text-slate-500">min</span>
               </p>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Corrections Learned</p>
-              <p className="mt-2 text-3xl font-bold font-mono-num text-indigo-600 dark:text-indigo-400">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Grammar Fixes</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
                 {profile.totalCorrectionsLearned}
               </p>
             </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Vocabulary Deck</p>
-              <p className="mt-2 text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 col-span-2 lg:col-span-1">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Vocabulary Learned</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
                 {savedVocabCount}
                 <span className="text-xs font-sans font-normal text-slate-500">
                   ({masteredVocabCount} mastered)
@@ -155,12 +215,12 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                   Last 7 Days Speaking Minutes
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Aim for 10 minutes of natural speaking each day
+                  Aim for 10–30 minutes of daily English practice
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
                 <Flame className="w-4 h-4" />
-                <span>{profile.totalSessions} total sessions</span>
+                <span>{profile.totalSessions} speaking sessions</span>
               </div>
             </div>
 
@@ -191,14 +251,53 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
             </div>
           </div>
 
+          {/* Common Grammar Mistakes & Revision Memory */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Common Mistakes &amp; Revision Topics
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  SpeakUp AI remembers mistakes from your conversations and weaves them into your future lessons.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onStartSpeaking}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                Practice Speaking
+              </button>
+            </div>
+
+            {profile.commonMistakes && profile.commonMistakes.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {profile.commonMistakes.map((mistake, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
+                  >
+                    {mistake}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                No recurring mistakes logged yet. Complete a speaking session or lesson and SpeakUp AI will record focus areas here automatically.
+              </p>
+            )}
+          </div>
+
           {/* Current Level Card */}
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                Current Learning Track
+                Current English Level
               </p>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                {levelMeta.label} Level
+                {levelMeta.label}
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl">
                 {levelMeta.description}
@@ -231,7 +330,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                 No completed sessions yet
               </p>
               <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Start a voice conversation in the AI Speaking Room and press End Conversation when finished—SpeakUp AI will save a summary and transcript here.
+                Start a voice conversation in the AI Speaking Room and press End &amp; Save when finished—SpeakUp AI will save a summary and transcript here.
               </p>
               <button
                 type="button"
@@ -257,7 +356,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                           {s.mode}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span className="capitalize">{s.level}</span>
+                        <span>{getLevelBadge(s.level)}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">{formatDuration(s.durationSeconds)}</span>
                         <span aria-hidden="true">·</span>

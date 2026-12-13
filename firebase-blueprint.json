@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "User Learning Profile",
-      "description": "Stores a learner's English proficiency level, voice preferences, streak, and aggregate speaking statistics.",
+      "description": "Stores a learner's English proficiency level, voice preferences, completed lessons, common mistakes, daily routine progress, streak, and aggregate speaking statistics.",
       "type": "object",
       "properties": {
         "userId": {
@@ -16,7 +16,17 @@
         },
         "level": {
           "type": "string",
-          "enum": ["beginner", "intermediate", "advanced", "professional"]
+          "enum": [
+            "level0",
+            "level1",
+            "level2",
+            "level3",
+            "level4",
+            "beginner",
+            "intermediate",
+            "advanced",
+            "professional"
+          ]
         },
         "preferredTopic": {
           "type": "string",
@@ -54,6 +64,45 @@
         },
         "dailyChallengeCompleted": {
           "type": "boolean"
+        },
+        "completedLessons": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "currentLessonId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "commonMistakes": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "maxLength": 60
+          }
+        },
+        "dailyRoutineDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dailyRoutineVocabMin": {
+          "type": "integer"
+        },
+        "dailyRoutineGrammarMin": {
+          "type": "integer"
+        },
+        "dailyRoutineSpeakMin": {
+          "type": "integer"
+        },
+        "dailyRoutinePronunciationMin": {
+          "type": "integer"
+        },
+        "dailyRoutineRevisionMin": {
+          "type": "integer"
         },
         "createdAt": {
           "type": "string",
@@ -95,7 +144,7 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["conversation", "interview", "challenge", "assessment", "pronunciation"]
+          "enum": ["conversation", "lesson", "interview", "challenge", "assessment", "pronunciation"]
         },
         "topic": {
           "type": "string",
@@ -103,7 +152,17 @@
         },
         "level": {
           "type": "string",
-          "enum": ["beginner", "intermediate", "advanced", "professional"]
+          "enum": [
+            "level0",
+            "level1",
+            "level2",
+            "level3",
+            "level4",
+            "beginner",
+            "intermediate",
+            "advanced",
+            "professional"
+          ]
         },
         "durationSeconds": {
           "type": "integer"
@@ -179,7 +238,17 @@
         },
         "level": {
           "type": "string",
-          "enum": ["beginner", "intermediate", "advanced", "professional"]
+          "enum": [
+            "level0",
+            "level1",
+            "level2",
+            "level3",
+            "level4",
+            "beginner",
+            "intermediate",
+            "advanced",
+            "professional"
+          ]
         },
         "mastered": {
           "type": "boolean"

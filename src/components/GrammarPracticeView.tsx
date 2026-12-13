@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Loader2, RefreshCw, Volume2, X } from 'lucide-react';
+import { LEARNING_LEVELS } from '../data/curriculum';
 import { GrammarQuestion, UserProfile } from '../types';
-import { speakTextWithTTS } from '../utils/audioUtils';
+import { safeApiFetch } from '../utils/apiClient';
+import { speakAssameseWithFallback, speakTextWithTTS } from '../utils/audioUtils';
 
 interface GrammarPracticeViewProps {
   profile: UserProfile;
@@ -9,9 +11,9 @@ interface GrammarPracticeViewProps {
 }
 
 const GRAMMAR_FOCUS_AREAS = [
-  'Mixed Essentials',
+  'Beginner Basics (is/am/are)',
+  'Nouns, Verbs & Articles',
   'Past & Future Tenses',
-  'Prepositions & Articles',
   'Anglo-Assamese to English',
   'Natural Daily Phrasing',
 ];
@@ -25,8 +27,11 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [audioNote, setAudioNote] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [recordedBatch, setRecordedBatch] = useState(false);
+
+  const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
 
   const loadExercises = useCallback(async (selectedFocus: string) => {
     setLoading(true);
@@ -34,14 +39,13 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
     setAnswers({});
     setRecordedBatch(false);
     try {
-      const res = await fetch('/api/practice/grammar', {
+      const data = await safeApiFetch<{ questions?: GrammarQuestion[] }>('/api/practice/grammar', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ level: profile.level, focus: selectedFocus }),
+        body: { level: profile.level, focus: selectedFocus },
+        timeoutMs: 25000,
       });
-      const data = (await res.json()) as { questions?: GrammarQuestion[]; error?: string };
-      if (!res.ok || !data.questions?.length) {
-        throw new Error(data.error || 'Could not load grammar practice.');
+      if (!data.questions?.length) {
+        throw new Error('Could not load grammar practice.');
       }
       setQuestions(data.questions);
     } catch (err) {
@@ -67,16 +71,32 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
     }
   };
 
-  const handleSpeak = async (id: string, sentence: string) => {
+  const handleSpeak = async (id: string, sentence: string, speed: number) => {
     setPlayingId(id);
+    setAudioNote(null);
     try {
       await speakTextWithTTS(sentence, {
         voiceName: profile.preferredVoice,
         level: profile.level,
-        speechSpeed: profile.speechSpeed,
+        speechSpeed: speed,
+        language: 'english',
       });
-    } catch {
-      // ignore
+    } catch (err) {
+      setAudioNote(err instanceof Error ? err.message : 'Could not play English audio.');
+    } finally {
+      setPlayingId(null);
+    }
+  };
+
+  const handleSpeakAssamese = async (id: string, note: string) => {
+    setPlayingId(id);
+    setAudioNote(null);
+    try {
+      const res = await speakAssameseWithFallback(note, {
+        voiceName: profile.preferredVoice,
+        speechSpeed: 0.9,
+      });
+      if (res.note) setAudioNote(res.note);
     } finally {
       setPlayingId(null);
     }
@@ -93,7 +113,7 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
             Grammar Practice
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Fix real spoken-English patterns and hear each natural sentence aloud.
+            {levelMeta.shortLabel} · Fix real spoken-English patterns with simple Assamese explanations.
           </p>
         </div>
 
@@ -143,10 +163,16 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
         </p>
       )}
 
+      {audioNote && (
+        <p className="rounded-xl bg-slate-100 dark:bg-slate-800/70 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+          {audioNote}
+        </p>
+      )}
+
       {loading ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 flex items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
           <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
-          Creating {profile.level} grammar drills...
+          Creating {levelMeta.badge} grammar drills...
         </div>
       ) : (
         <div className="space-y-4">
@@ -209,26 +235,46 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
 
                 {isAnswered && (
                   <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/60 p-4 space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-indigo-800 dark:text-indigo-300">
-                        Why this sounds natural
+                        Why this is correct
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleSpeak(q.id, q.correctAnswer)}
-                        className="flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        {playingId === q.id ? 'Playing...' : 'Hear Sentence'}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeak(`slow_${q.id}`, q.correctAnswer, 0.8)}
+                          className="flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          {playingId === `slow_${q.id}` ? 'Playing...' : 'Slow (0.8x)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeak(q.id, q.correctAnswer, 1.0)}
+                          className="flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300 hover:underline"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          {playingId === q.id ? 'Playing...' : 'Normal'}
+                        </button>
+                      </div>
                     </div>
                     <p className="text-slate-700 dark:text-slate-200 leading-relaxed text-sm">
                       {q.explanation}
                     </p>
                     {profile.assameseHelp && q.assameseNote && (
-                      <p className="text-slate-600 dark:text-slate-400">
-                        Assamese tip: {q.assameseNote}
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-indigo-200/60 dark:border-indigo-900/60">
+                        <p className="text-slate-600 dark:text-slate-300">
+                          Assamese tip: {q.assameseNote}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleSpeakAssamese(`as_${q.id}`, q.assameseNote)}
+                          className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          {playingId === `as_${q.id}` ? 'Playing...' : 'Hear Assamese'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}

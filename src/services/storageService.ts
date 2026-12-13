@@ -17,6 +17,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   DailyProgressRecord,
   LearningLevel,
+  normalizeLevel,
   SessionMode,
   SpeakingSessionRecord,
   UserProfile,
@@ -27,6 +28,8 @@ const LS_PROFILE = 'speakup_profile_v1';
 const LS_SESSIONS = 'speakup_sessions_v1';
 const LS_VOCAB = 'speakup_vocab_v1';
 const LS_DAILY = 'speakup_daily_v1';
+
+export type RoutineCategory = 'vocab' | 'grammar' | 'conversation' | 'pronunciation' | 'revision';
 
 export function getTodayDateString(): string {
   const now = new Date();
@@ -49,10 +52,10 @@ export function createDefaultProfile(userId = 'guest', displayName = 'Learner'):
   return {
     userId,
     displayName: displayName.slice(0, 80) || 'Learner',
-    level: 'intermediate',
+    level: 'level0',
     preferredTopic: 'Daily Life',
     preferredVoice: 'Zephyr',
-    speechSpeed: 1,
+    speechSpeed: 0.85,
     assameseHelp: true,
     streakDays: 0,
     totalMinutes: 0,
@@ -61,6 +64,68 @@ export function createDefaultProfile(userId = 'guest', displayName = 'Learner'):
     lastPracticeDate: '',
     dailyChallengeDate: '',
     dailyChallengeCompleted: false,
+    completedLessons: [],
+    currentLessonId: 'l0-1',
+    commonMistakes: [],
+    dailyRoutineDate: '',
+    dailyRoutineVocabMin: 0,
+    dailyRoutineGrammarMin: 0,
+    dailyRoutineSpeakMin: 0,
+    dailyRoutinePronunciationMin: 0,
+    dailyRoutineRevisionMin: 0,
+  };
+}
+
+function sanitizeStringArray(arr: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(arr)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of arr) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim().slice(0, maxLen);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function hydrateProfile(raw: Partial<UserProfile> | null, userId: string, displayName?: string | null): UserProfile {
+  const base = createDefaultProfile(userId, displayName || raw?.displayName || 'Learner');
+  if (!raw) return base;
+  return {
+    ...base,
+    ...raw,
+    userId,
+    displayName: (raw.displayName || displayName || base.displayName).slice(0, 80) || 'Learner',
+    level: normalizeLevel(raw.level),
+    preferredTopic: (raw.preferredTopic || base.preferredTopic).slice(0, 60) || 'Daily Life',
+    preferredVoice: (raw.preferredVoice || base.preferredVoice).slice(0, 40) || 'Zephyr',
+    speechSpeed: Math.min(1.3, Math.max(0.75, Number(raw.speechSpeed) || base.speechSpeed)),
+    assameseHelp: typeof raw.assameseHelp === 'boolean' ? raw.assameseHelp : true,
+    streakDays: Math.min(10000, Math.max(0, Math.round(Number(raw.streakDays) || 0))),
+    totalMinutes: Math.min(1000000, Math.max(0, Math.round(Number(raw.totalMinutes) || 0))),
+    totalSessions: Math.min(100000, Math.max(0, Math.round(Number(raw.totalSessions) || 0))),
+    totalCorrectionsLearned: Math.min(100000, Math.max(0, Math.round(Number(raw.totalCorrectionsLearned) || 0))),
+    lastPracticeDate: typeof raw.lastPracticeDate === 'string' ? raw.lastPracticeDate.slice(0, 16) : '',
+    dailyChallengeDate: typeof raw.dailyChallengeDate === 'string' ? raw.dailyChallengeDate.slice(0, 16) : '',
+    dailyChallengeCompleted: Boolean(raw.dailyChallengeCompleted),
+    completedLessons: sanitizeStringArray(raw.completedLessons, 50, 32),
+    currentLessonId:
+      typeof raw.currentLessonId === 'string' && raw.currentLessonId.trim()
+        ? raw.currentLessonId.trim().slice(0, 32)
+        : 'l0-1',
+    commonMistakes: sanitizeStringArray(raw.commonMistakes, 20, 60),
+    dailyRoutineDate: typeof raw.dailyRoutineDate === 'string' ? raw.dailyRoutineDate.slice(0, 16) : '',
+    dailyRoutineVocabMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineVocabMin) || 0))),
+    dailyRoutineGrammarMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineGrammarMin) || 0))),
+    dailyRoutineSpeakMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineSpeakMin) || 0))),
+    dailyRoutinePronunciationMin: Math.min(
+      1440,
+      Math.max(0, Math.round(Number(raw.dailyRoutinePronunciationMin) || 0))
+    ),
+    dailyRoutineRevisionMin: Math.min(1440, Math.max(0, Math.round(Number(raw.dailyRoutineRevisionMin) || 0))),
   };
 }
 
@@ -98,8 +163,8 @@ function safeWriteLocal<T>(key: string, data: T): void {
 // ---------- Profile ----------
 export async function loadUserProfile(uid: string | null, displayName?: string | null): Promise<UserProfile> {
   if (!uid) {
-    const local = safeReadLocal<UserProfile | null>(LS_PROFILE, null);
-    return local ? { ...createDefaultProfile(), ...local } : createDefaultProfile();
+    const local = safeReadLocal<Partial<UserProfile> | null>(LS_PROFILE, null);
+    return hydrateProfile(local, 'guest', displayName);
   }
 
   const path = `users/${uid}`;
@@ -107,23 +172,38 @@ export async function loadUserProfile(uid: string | null, displayName?: string |
     const ref = doc(db, 'users', uid);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      const data = snap.data() as UserProfile;
-      return { ...createDefaultProfile(uid, displayName || 'Learner'), ...data, userId: uid };
+      const data = snap.data() as Partial<UserProfile>;
+      return hydrateProfile(data, uid, displayName);
     }
 
-    // Bootstrap profile on first sign-in (preserving local preferences if any)
-    const local = safeReadLocal<UserProfile | null>(LS_PROFILE, null);
-    const fresh: UserProfile = {
-      ...createDefaultProfile(uid, displayName || local?.displayName || 'Learner'),
-      level: local?.level || 'intermediate',
-      preferredTopic: (local?.preferredTopic || 'Daily Life').slice(0, 60),
-      preferredVoice: (local?.preferredVoice || 'Zephyr').slice(0, 40),
-      speechSpeed: Math.min(1.3, Math.max(0.75, local?.speechSpeed || 1)),
-      assameseHelp: local?.assameseHelp ?? true,
-    };
+    // Bootstrap profile on first sign-in (preserving guest progress & preferences)
+    const local = safeReadLocal<Partial<UserProfile> | null>(LS_PROFILE, null);
+    const fresh = hydrateProfile(local, uid, displayName || local?.displayName || 'Learner');
 
     await setDoc(ref, {
-      ...fresh,
+      userId: fresh.userId,
+      displayName: fresh.displayName,
+      level: fresh.level,
+      preferredTopic: fresh.preferredTopic,
+      preferredVoice: fresh.preferredVoice,
+      speechSpeed: fresh.speechSpeed,
+      assameseHelp: fresh.assameseHelp,
+      streakDays: fresh.streakDays,
+      totalMinutes: fresh.totalMinutes,
+      totalSessions: fresh.totalSessions,
+      totalCorrectionsLearned: fresh.totalCorrectionsLearned,
+      lastPracticeDate: fresh.lastPracticeDate,
+      dailyChallengeDate: fresh.dailyChallengeDate,
+      dailyChallengeCompleted: fresh.dailyChallengeCompleted,
+      completedLessons: fresh.completedLessons,
+      currentLessonId: fresh.currentLessonId,
+      commonMistakes: fresh.commonMistakes,
+      dailyRoutineDate: fresh.dailyRoutineDate,
+      dailyRoutineVocabMin: fresh.dailyRoutineVocabMin,
+      dailyRoutineGrammarMin: fresh.dailyRoutineGrammarMin,
+      dailyRoutineSpeakMin: fresh.dailyRoutineSpeakMin,
+      dailyRoutinePronunciationMin: fresh.dailyRoutinePronunciationMin,
+      dailyRoutineRevisionMin: fresh.dailyRoutineRevisionMin,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -139,7 +219,7 @@ export async function updateProfilePreferences(
   patch: Partial<
     Pick<
       UserProfile,
-      'displayName' | 'level' | 'preferredTopic' | 'preferredVoice' | 'speechSpeed' | 'assameseHelp'
+      'displayName' | 'level' | 'preferredTopic' | 'preferredVoice' | 'speechSpeed' | 'assameseHelp' | 'currentLessonId'
     >
   >
 ): Promise<UserProfile> {
@@ -147,9 +227,11 @@ export async function updateProfilePreferences(
     ...current,
     ...patch,
     displayName: (patch.displayName ?? current.displayName).slice(0, 80) || 'Learner',
+    level: patch.level ? normalizeLevel(patch.level) : current.level,
     preferredTopic: (patch.preferredTopic ?? current.preferredTopic).slice(0, 60) || 'Daily Life',
     preferredVoice: (patch.preferredVoice ?? current.preferredVoice).slice(0, 40) || 'Zephyr',
     speechSpeed: Math.min(1.3, Math.max(0.75, patch.speechSpeed ?? current.speechSpeed)),
+    currentLessonId: (patch.currentLessonId ?? current.currentLessonId).slice(0, 32) || 'l0-1',
   };
 
   if (!uid) {
@@ -167,9 +249,147 @@ export async function updateProfilePreferences(
       preferredVoice: next.preferredVoice,
       speechSpeed: next.speechSpeed,
       assameseHelp: next.assameseHelp,
+      currentLessonId: next.currentLessonId,
       updatedAt: serverTimestamp(),
     });
     return next;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function completeLessonRecord(
+  uid: string | null,
+  current: UserProfile,
+  payload: {
+    lessonId: string;
+    nextLessonId: string;
+    nextLevel?: LearningLevel;
+    mistakesDetected?: string[];
+  }
+): Promise<UserProfile> {
+  const completedLessons = sanitizeStringArray(
+    [...(current.completedLessons || []), payload.lessonId],
+    50,
+    32
+  );
+  const commonMistakes = sanitizeStringArray(
+    [...(payload.mistakesDetected || []), ...(current.commonMistakes || [])],
+    20,
+    60
+  );
+
+  const nextProfile: UserProfile = {
+    ...current,
+    level: payload.nextLevel ? normalizeLevel(payload.nextLevel) : current.level,
+    completedLessons,
+    currentLessonId: payload.nextLessonId.slice(0, 32) || current.currentLessonId,
+    commonMistakes,
+  };
+
+  if (!uid) {
+    safeWriteLocal(LS_PROFILE, nextProfile);
+    return nextProfile;
+  }
+
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      level: nextProfile.level,
+      completedLessons: nextProfile.completedLessons,
+      currentLessonId: nextProfile.currentLessonId,
+      commonMistakes: nextProfile.commonMistakes,
+      updatedAt: serverTimestamp(),
+    });
+    return nextProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function recordCommonMistake(
+  uid: string | null,
+  current: UserProfile,
+  mistakeCategory: string
+): Promise<UserProfile> {
+  const clean = mistakeCategory.trim().slice(0, 60);
+  if (!clean) return current;
+
+  const commonMistakes = sanitizeStringArray([clean, ...(current.commonMistakes || [])], 20, 60);
+  const nextProfile: UserProfile = {
+    ...current,
+    commonMistakes,
+  };
+
+  if (!uid) {
+    safeWriteLocal(LS_PROFILE, nextProfile);
+    return nextProfile;
+  }
+
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      commonMistakes: nextProfile.commonMistakes,
+      updatedAt: serverTimestamp(),
+    });
+    return nextProfile;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addRoutineMinutes(
+  uid: string | null,
+  current: UserProfile,
+  category: RoutineCategory,
+  minutes: number
+): Promise<UserProfile> {
+  const today = getTodayDateString();
+  const isSameDay = current.dailyRoutineDate === today;
+  const delta = Math.max(1, Math.round(minutes));
+
+  const nextProfile: UserProfile = {
+    ...current,
+    dailyRoutineDate: today,
+    dailyRoutineVocabMin: Math.min(
+      1440,
+      (isSameDay ? current.dailyRoutineVocabMin : 0) + (category === 'vocab' ? delta : 0)
+    ),
+    dailyRoutineGrammarMin: Math.min(
+      1440,
+      (isSameDay ? current.dailyRoutineGrammarMin : 0) + (category === 'grammar' ? delta : 0)
+    ),
+    dailyRoutineSpeakMin: Math.min(
+      1440,
+      (isSameDay ? current.dailyRoutineSpeakMin : 0) + (category === 'conversation' ? delta : 0)
+    ),
+    dailyRoutinePronunciationMin: Math.min(
+      1440,
+      (isSameDay ? current.dailyRoutinePronunciationMin : 0) + (category === 'pronunciation' ? delta : 0)
+    ),
+    dailyRoutineRevisionMin: Math.min(
+      1440,
+      (isSameDay ? current.dailyRoutineRevisionMin : 0) + (category === 'revision' ? delta : 0)
+    ),
+  };
+
+  if (!uid) {
+    safeWriteLocal(LS_PROFILE, nextProfile);
+    return nextProfile;
+  }
+
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      dailyRoutineDate: nextProfile.dailyRoutineDate,
+      dailyRoutineVocabMin: nextProfile.dailyRoutineVocabMin,
+      dailyRoutineGrammarMin: nextProfile.dailyRoutineGrammarMin,
+      dailyRoutineSpeakMin: nextProfile.dailyRoutineSpeakMin,
+      dailyRoutinePronunciationMin: nextProfile.dailyRoutinePronunciationMin,
+      dailyRoutineRevisionMin: nextProfile.dailyRoutineRevisionMin,
+      updatedAt: serverTimestamp(),
+    });
+    return nextProfile;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -201,7 +421,7 @@ export async function recordPracticeStats(
 
   const nextProfile: UserProfile = {
     ...current,
-    level: delta.recommendedLevel ?? current.level,
+    level: delta.recommendedLevel ? normalizeLevel(delta.recommendedLevel) : current.level,
     streakDays: Math.min(10000, nextStreak),
     totalMinutes: Math.min(1000000, current.totalMinutes + Math.max(0, Math.round(delta.minutesDelta))),
     totalSessions: Math.min(100000, current.totalSessions + Math.max(0, Math.round(delta.sessionsDelta))),
@@ -309,7 +529,8 @@ export async function recordPracticeStats(
 // ---------- Sessions (Learning History) ----------
 export async function loadSpeakingSessions(uid: string | null): Promise<SpeakingSessionRecord[]> {
   if (!uid) {
-    return safeReadLocal<SpeakingSessionRecord[]>(LS_SESSIONS, []);
+    const local = safeReadLocal<SpeakingSessionRecord[]>(LS_SESSIONS, []);
+    return local.map((s) => ({ ...s, level: normalizeLevel(s.level) }));
   }
 
   const path = `users/${uid}/sessions`;
@@ -328,7 +549,7 @@ export async function loadSpeakingSessions(uid: string | null): Promise<Speaking
         userId: String(data.userId || uid),
         mode: (data.mode as SessionMode) || 'conversation',
         topic: String(data.topic || 'Daily Life'),
-        level: (data.level as LearningLevel) || 'intermediate',
+        level: normalizeLevel(String(data.level || 'level0')),
         durationSeconds: Number(data.durationSeconds || 0),
         turnCount: Number(data.turnCount || 0),
         summary: String(data.summary || ''),
@@ -353,7 +574,7 @@ export async function saveSpeakingSession(
     userId: uid || 'guest',
     mode: input.mode,
     topic: input.topic.slice(0, 80) || 'Daily Life',
-    level: input.level,
+    level: normalizeLevel(input.level),
     durationSeconds: Math.min(14400, Math.max(0, Math.round(input.durationSeconds))),
     turnCount: Math.min(500, Math.max(0, Math.round(input.turnCount))),
     summary: (input.summary || 'Spoken English practice session.').slice(0, 1000),
@@ -414,7 +635,8 @@ export async function deleteSpeakingSession(uid: string | null, sessionId: strin
 // ---------- Vocabulary ----------
 export async function loadVocabulary(uid: string | null): Promise<VocabularyItem[]> {
   if (!uid) {
-    return safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
+    const local = safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
+    return local.map((w) => ({ ...w, level: normalizeLevel(w.level) }));
   }
 
   const path = `users/${uid}/vocabulary`;
@@ -436,7 +658,7 @@ export async function loadVocabulary(uid: string | null): Promise<VocabularyItem
         meaning: String(data.meaning || ''),
         assameseMeaning: String(data.assameseMeaning || ''),
         example: String(data.example || ''),
-        level: (data.level as LearningLevel) || 'intermediate',
+        level: normalizeLevel(String(data.level || 'level0')),
         mastered: Boolean(data.mastered),
         createdAtMs: toMs(data.createdAt),
       };
@@ -459,7 +681,7 @@ export async function saveVocabularyWord(
     meaning: input.meaning.trim().slice(0, 400) || 'Useful English expression',
     assameseMeaning: (input.assameseMeaning || '').trim().slice(0, 300),
     example: input.example.trim().slice(0, 400) || input.word.trim().slice(0, 80),
-    level: input.level,
+    level: normalizeLevel(input.level),
     mastered: false,
     createdAtMs: Date.now(),
   };

@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Check, Loader2, Mic, Square, X } from 'lucide-react';
 import { LEARNING_LEVELS } from '../data/curriculum';
-import { LearningLevel, LevelAssessmentResult } from '../types';
+import { LearningLevel, LevelAssessmentResult, normalizeLevel } from '../types';
+import { safeApiFetch } from '../utils/apiClient';
 import { blobToBase64 } from '../utils/audioUtils';
 
 interface LevelAssessmentModalProps {
@@ -86,16 +87,18 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
         payload.sampleText = opts.text;
       }
 
-      const res = await fetch('/api/assess-level', {
+      const data = await safeApiFetch<LevelAssessmentResult>('/api/assess-level', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: payload,
+        timeoutMs: 30000,
       });
-      const data = (await res.json()) as LevelAssessmentResult & { error?: string };
-      if (!res.ok || !data.recommendedLevel) {
-        throw new Error(data.error || 'Could not evaluate your speaking sample.');
+      if (!data.recommendedLevel) {
+        throw new Error('Could not evaluate your speaking sample.');
       }
-      setResult(data);
+      setResult({
+        ...data,
+        recommendedLevel: normalizeLevel(data.recommendedLevel),
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Assessment failed. Please try again.');
     } finally {
@@ -104,13 +107,14 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
   };
 
   const handleTextAssess = () => {
-    if (sampleText.trim().length < 6) {
-      setError('Please speak or type at least one full sentence.');
+    if (sampleText.trim().length < 4) {
+      setError('Please speak or type at least one short sentence (Assamese or English is fine).');
       return;
     }
     void runAssessment({ text: sampleText.trim() });
   };
 
+  const currentMeta = LEARNING_LEVELS.find((l) => l.id === currentLevel) || LEARNING_LEVELS[0];
   const recommendedMeta = LEARNING_LEVELS.find((l) => l.id === result?.recommendedLevel);
 
   return (
@@ -127,7 +131,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
               Speaking Level Assessment
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Current level: {LEARNING_LEVELS.find((l) => l.id === currentLevel)?.label}
+              Current level: {currentMeta.label}
             </p>
           </div>
           <button
@@ -148,10 +152,10 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
             <>
               <div className="space-y-2">
                 <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                  Introduce yourself in 2–3 sentences
+                  Introduce yourself in 1–3 sentences
                 </p>
                 <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Tell SpeakUp AI your name, what you do, and why you want to practice English. Mixing Assamese or Hindi words is completely fine.
+                  Tell SpeakUp AI your name, what you do, and why you want to learn English. Pure Assamese or Anglo-Assamese is completely fine—if you are starting from zero, we will place you at Level 0.
                 </p>
               </div>
 
@@ -192,7 +196,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
                   rows={3}
                   value={sampleText}
                   onChange={(e) => setSampleText(e.target.value)}
-                  placeholder="Example: Hi, my name is Rahul. Moi college student aru I want to speak English confidently in interviews."
+                  placeholder="Example: Moi English najanu, kintu moi zero pora xikibo bisaru."
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <div className="flex justify-end">
@@ -213,7 +217,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
                 <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
                   Recommended Starting Level
                 </p>
-                <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-0.5">
+                <h3 className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
                   {recommendedMeta?.label || result.recommendedLevel}
                 </h3>
                 <p className="text-sm text-slate-700 dark:text-slate-300 mt-1.5 leading-relaxed">
@@ -253,7 +257,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
               {result.sampleCorrection?.improved && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 bg-slate-50 dark:bg-slate-800/40 space-y-1">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Natural phrasing upgrade
+                    Natural English phrasing
                   </p>
                   <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
                     “{result.sampleCorrection.improved}”
@@ -280,7 +284,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
                   }}
                   className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
                 >
-                  Set Level to {recommendedMeta?.label}
+                  Set Level to {recommendedMeta?.badge || result.recommendedLevel}
                 </button>
               </div>
             </div>

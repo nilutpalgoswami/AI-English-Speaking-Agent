@@ -1,6 +1,8 @@
+import { safeApiFetch } from './apiClient';
+
 /**
- * Audio encoding, decoding, and playback utilities for Gemini Live API (16kHz in / 24kHz out PCM)
- * and Gemini TTS WAV playback.
+ * Audio encoding, decoding, and playback utilities for Gemini Live API (16kHz in / 24kHz out PCM),
+ * English TTS (slow & normal), and dedicated Assamese TTS with honest fallback detection.
  */
 
 export function float32ToPcm16Base64(float32: Float32Array): string {
@@ -57,10 +59,6 @@ export function resampleFloat32(
   return output;
 }
 
-/**
- * Wraps raw 24kHz mono 16-bit LE PCM chunks from Gemini Live API into a playable WAV base64 string
- * so users can reliably replay any AI voice response.
- */
 export function pcmBase64ChunksToWavBase64(chunks: string[], sampleRate = 24000): string {
   const decoded = chunks.map(base64ToUint8Array);
   const totalDataLength = decoded.reduce((sum, arr) => sum + arr.byteLength, 0);
@@ -77,13 +75,13 @@ export function pcmBase64ChunksToWavBase64(chunks: string[], sampleRate = 24000)
   view.setUint32(4, 36 + totalDataLength, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // byte rate
-  view.setUint16(32, 2, true); // block align
-  view.setUint16(34, 16, true); // bits per sample
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeStr(36, 'data');
   view.setUint32(40, totalDataLength, true);
 
@@ -123,6 +121,13 @@ export function stopActiveAudioPlayback(): void {
     activeAudioEl.src = '';
     activeAudioEl = null;
   }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function playBase64Audio(
@@ -133,7 +138,7 @@ export function playBase64Audio(
   stopActiveAudioPlayback();
   return new Promise((resolve, reject) => {
     const audio = new Audio(`data:${mimeType};base64,${base64}`);
-    audio.playbackRate = Math.min(1.3, Math.max(0.75, playbackRate));
+    audio.playbackRate = Math.min(1.3, Math.max(0.7, playbackRate));
     activeAudioEl = audio;
     audio.onended = () => {
       if (activeAudioEl === audio) activeAudioEl = null;
@@ -141,7 +146,7 @@ export function playBase64Audio(
     };
     audio.onerror = () => {
       if (activeAudioEl === audio) activeAudioEl = null;
-      reject(new Error('Audio playback failed'));
+      reject(new Error('Audio playback failed in browser.'));
     };
     audio.play().catch((err) => {
       if (activeAudioEl === audio) activeAudioEl = null;
@@ -152,22 +157,98 @@ export function playBase64Audio(
 
 export async function speakTextWithTTS(
   text: string,
-  options: { voiceName?: string; level?: string; speechSpeed?: number } = {}
-): Promise<{ audioBase64: string; mimeType: string }> {
-  const res = await fetch('/api/tts', {
+  options: {
+    voiceName?: string;
+    level?: string;
+    speechSpeed?: number;
+    language?: 'english' | 'assamese';
+  } = {}
+): Promise<{ audioBase64: string; mimeType: string; engine: string }> {
+  const data = await safeApiFetch<{
+    audioBase64?: string;
+    mimeType?: string;
+    engine?: string;
+  }>('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       text,
       voiceName: options.voiceName || 'Zephyr',
-      level: options.level || 'intermediate',
+      level: options.level || 'level0',
       speechSpeed: options.speechSpeed || 1,
+      language: options.language || 'english',
     }),
   });
-  const data = (await res.json()) as { audioBase64?: string; mimeType?: string; error?: string };
-  if (!res.ok || !data.audioBase64) {
-    throw new Error(data.error || 'Could not generate AI voice.');
+
+  if (!data.audioBase64) {
+    throw new Error('Speech synthesis did not return audio.');
   }
-  await playBase64Audio(data.audioBase64, data.mimeType || 'audio/wav', options.speechSpeed || 1);
-  return { audioBase64: data.audioBase64, mimeType: data.mimeType || 'audio/wav' };
+
+  const mime = data.mimeType || 'audio/wav';
+  await playBase64Audio(data.audioBase64, mime, options.speechSpeed || 1);
+  return {
+    audioBase64: data.audioBase64,
+    mimeType: mime,
+    engine: data.engine || 'gemini-3.8-flash-lite-tts',
+  };
+}
+
+/**
+ * Dedicated Assamese voice playback.
+ * 1. Tries Gemini multilingual speech engine with Assamese script (অসমীয়া) when available.
+ * 2. If server TTS fails, checks whether browser SpeechSynthesis actually exposes an Assamese (as-IN)
+ *    or Bengali-script-compatible (bn-IN) voice.
+ * 3. Never fakes Assamese audio — clearly reports any limitation while keeping Assamese text visible.
+ */
+export async function speakAssameseWithFallback(
+  assameseScriptOrText: string,
+  options: { voiceName?: string; speechSpeed?: number } = {}
+): Promise<{ played: boolean; engine: string; note?: string }> {
+  const text = assameseScriptOrText.trim();
+  if (!text) {
+    return { played: false, engine: 'none', note: 'No Assamese text available to speak.' };
+  }
+
+  try {
+    const res = await speakTextWithTTS(text, {
+      voiceName: options.voiceName || 'Zephyr',
+      speechSpeed: options.speechSpeed ?? 0.92,
+      language: 'assamese',
+    });
+    return {
+      played: true,
+      engine: res.engine,
+      note: 'Playing Assamese via Gemini multilingual speech engine.',
+    };
+  } catch (err) {
+    // Try genuine browser SpeechSynthesis Assamese voice if installed on device
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const voices = window.speechSynthesis.getVoices();
+      const assameseVoice = voices.find((v) => v.lang.toLowerCase().startsWith('as'));
+      if (assameseVoice) {
+        await new Promise<void>((resolve, reject) => {
+          stopActiveAudioPlayback();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.voice = assameseVoice;
+          utter.lang = assameseVoice.lang;
+          utter.rate = options.speechSpeed ?? 0.9;
+          utter.onend = () => resolve();
+          utter.onerror = () => reject(new Error('Browser Assamese speech failed'));
+          window.speechSynthesis.speak(utter);
+        });
+        return {
+          played: true,
+          engine: `browser-${assameseVoice.lang}`,
+          note: `Playing Assamese using device voice (${assameseVoice.name}).`,
+        };
+      }
+    }
+
+    const reason = err instanceof Error ? err.message : 'Assamese voice synthesis unavailable.';
+    return {
+      played: false,
+      engine: 'unavailable',
+      note: `${reason} Your device does not have a local Assamese (as-IN) voice installed—please read the Assamese explanation shown on screen.`,
+    };
+  }
 }

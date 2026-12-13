@@ -21,6 +21,10 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
       ? CONVERSATION_TOPICS
       : CONVERSATION_TOPICS.filter((t) => t.recommendedLevel === filterLevel);
 
+  const currentMeta = LEARNING_LEVELS.find((l) => l.id === currentLevel) || LEARNING_LEVELS[0];
+  const getBadge = (id: LearningLevel) =>
+    LEARNING_LEVELS.find((l) => l.id === id)?.badge || id;
+
   return (
     <div className="space-y-6 pb-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -30,7 +34,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Pick any everyday or career topic to launch a natural voice conversation at your{' '}
-            <span className="font-medium text-slate-700 dark:text-slate-200">{currentLevel}</span> level.
+            <span className="font-medium text-slate-700 dark:text-slate-200">{currentMeta.shortLabel}</span> pace.
           </p>
         </div>
 
@@ -57,7 +61,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {lvl.label}
+              {lvl.badge}
             </button>
           ))}
         </div>
@@ -77,7 +81,7 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
             >
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="capitalize">{topic.recommendedLevel} friendly</span>
+                  <span>{getBadge(topic.recommendedLevel)} friendly</span>
                   {isSelected && (
                     <span className="font-medium text-indigo-600 dark:text-indigo-400">Active topic</span>
                   )}
