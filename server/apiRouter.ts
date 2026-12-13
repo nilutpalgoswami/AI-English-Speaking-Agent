@@ -110,6 +110,7 @@ export function buildTutorSystemInstruction(params: {
   lessonTitle?: string;
   lessonConcept?: string;
   commonMistakes?: string[];
+  mistakeMemory?: string[];
   learnerName?: string;
   correctionMode?: 'flow' | 'coach';
 }): string {
@@ -124,6 +125,7 @@ export function buildTutorSystemInstruction(params: {
     lessonTitle,
     lessonConcept,
     commonMistakes = [],
+    mistakeMemory = [],
     learnerName,
     correctionMode = 'flow',
   } = params;
@@ -141,6 +143,9 @@ export function buildTutorSystemInstruction(params: {
       : '';
 
   const nameBlock = learnerName ? `Learner's first name: ${learnerName}. Use it warmly on occasion.` : '';
+  const mistakeMemoryBlock = mistakeMemory.length > 0
+    ? `RECENT PERSONAL PRACTICE MEMORY — These are real examples the learner has chosen to save. Gently create natural opportunities to practise the improved forms, without announcing that you are targeting a weakness: ${mistakeMemory.slice(0, 5).join(' | ')}. Do not repeat a correction they have already mastered unless it fits naturally.`
+    : '';
   const correctionModeGuidance = correctionMode === 'coach'
     ? `CORRECTION MODE: INSTANT COACH. When a meaningful error occurs, give one brief supportive correction, model one improved sentence, invite the learner to repeat it aloud, then continue with one natural question. Never stack multiple corrections.`
     : `CORRECTION MODE: FLOW. Do not interrupt or explicitly correct the learner during the conversation. Keep the spoken reply natural and focused on meaning. Return any detected corrections only in the structured correction field for the private end-of-session review; never read the correction aloud in this mode.`;
@@ -168,6 +173,7 @@ ${modeGuidance}
 ${correctionModeGuidance}
 ${nameBlock}
 ${memoryBlock}
+${mistakeMemoryBlock}
 
 VOICE COACHING PACE:
 - ${speedInstruction}
@@ -367,6 +373,13 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const commonMistakes = Array.isArray(req.body?.commonMistakes)
         ? req.body.commonMistakes.filter((x: unknown): x is string => typeof x === 'string').slice(0, 6)
         : [];
+      const mistakeMemory = Array.isArray(req.body?.mistakeMemory)
+        ? req.body.mistakeMemory
+            .filter((x: unknown): x is string => typeof x === 'string')
+            .map((x: string) => x.trim().slice(0, 320))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
       const speechSpeed = Math.min(1.3, Math.max(0.75, Number(req.body?.speechSpeed) || 1));
       const isGreeting = Boolean(req.body?.isGreeting);
       const correctionMode = req.body?.correctionMode === 'coach' ? 'coach' : 'flow';
@@ -387,6 +400,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         lessonTitle,
         lessonConcept,
         commonMistakes,
+        mistakeMemory,
         learnerName,
         correctionMode,
       });
@@ -404,7 +418,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const promptText = isGreeting
         ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in natural spoken English suited to ${level} on "${topic}" and ask ONE friendly opening question. For level0 or level1, also include a welcoming 1-sentence Assamese translation in assameseHelper and assameseScript. Set correction.hasMistake to false.`
         : `Learner spoke: "${userMessage}"
-Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond aloud as their patient personal English speaking coach following all rules, analyzing grammar/vocabulary/fluency/communication naturally, and ending with ONE engaging follow-up question. Active correction mode: ${correctionMode}. In Flow mode keep corrections out of spokenReply; in Coach mode give only one concise correction and invite a repeat when useful. Return structured JSON.`;
+Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond aloud as their patient personal English speaking coach following all rules, analyzing grammar/vocabulary/fluency/communication naturally, and ending with ONE engaging follow-up question. Active correction mode: ${correctionMode}. Prior saved weak-area examples may be gently reinforced: ${mistakeMemory.join(' | ')}. In Flow mode keep corrections out of spokenReply; in Coach mode give only one concise correction and invite a repeat when useful. Return structured JSON.`;
 
       conversationHistory.push({
         role: 'user',
