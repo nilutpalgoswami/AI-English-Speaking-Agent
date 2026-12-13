@@ -1718,6 +1718,23 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                 </button>
               </div>
             )}
+
+            {!isActive && messages.some((message) => message.role === 'user' && message.correction?.hasMistake) && (
+              <section className="mt-4 w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4 space-y-3 text-left">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Your session review</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Review these improvements and practise saying them aloud.</p>
+                </div>
+                {messages.filter((message) => message.role === 'user' && message.correction?.hasMistake).slice(0, 8).map((message) => (
+                  <div key={message.id} className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-1.5">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">You said: “{message.correction?.original || message.text}”</p>
+                    <p className="text-sm font-semibold text-teal-800 dark:text-teal-300">Natural English: “{message.correction?.naturalAlternative || message.correction?.corrected}”</p>
+                    {message.correction?.explanation && <p className="text-xs text-slate-600 dark:text-slate-400">{message.correction.explanation}</p>}
+                    <button type="button" onClick={() => void handleSpeakPhrase(`review_${message.id}`, message.correction?.corrected || message.text, 0.85)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300"><Volume2 className="w-3.5 h-3.5" /> Listen and repeat</button>
+                  </div>
+                ))}
+              </section>
+            )}
           </div>
 
           {/* Primary Voice Controls Row: Pause / Resume / Mute / Replay / Slow / Normal / End */}
