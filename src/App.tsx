@@ -924,6 +924,7 @@ export default function App() {
             <SpeakingRoom
               profile={profile}
               learnerFirstName={learnerFirstName}
+              mistakeMemory={mistakeVault.slice(0, 5).map((item) => `You said: ${item.original} → Better: ${item.naturalAlternative || item.corrected}`)}
               topic={activeTopic}
               sessionMode={sessionMode}
               interviewRole={interviewRole}
