@@ -290,12 +290,13 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
     const keyConfigured = hasValidApiKey();
     res.json({
       ok: true,
-      liveSupported: runtime === 'node' && keyConfigured,
+      liveSupported: keyConfigured,
       hasApiKey: keyConfigured,
       runtime,
       assameseTtsMode: keyConfigured ? 'gemini-multilingual' : 'browser-fallback',
       endpoints: [
         '/api/health',
+        '/api/ws',
         '/api/transcribe',
         '/api/converse',
         '/api/lesson/turn',
