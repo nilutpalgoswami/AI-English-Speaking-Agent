@@ -8,7 +8,8 @@ import { LiveServerMessage, Modality } from '@google/genai';
 import {
   buildTutorSystemInstruction,
   createApiRouter,
-  liveAi,
+  getLiveAi,
+  hasValidApiKey,
   normalizeServerLevel,
   sanitizeVoice,
 } from './server/apiRouter.ts';
@@ -42,7 +43,7 @@ async function createServer() {
   const wss = new WebSocketServer({ server, path: '/ws/live' });
 
   wss.on('connection', (clientWs: WebSocket) => {
-    let liveSession: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+    let liveSession: Awaited<ReturnType<ReturnType<typeof getLiveAi>['live']['connect']>> | null = null;
     let isClosing = false;
 
     const safeSend = (payload: Record<string, unknown>) => {
@@ -51,21 +52,28 @@ async function createServer() {
       }
     };
 
-    if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'MY_GEMINI_API_KEY') {
+    if (!hasValidApiKey()) {
       safeSend({
         type: 'error',
-        message: 'GEMINI_API_KEY is missing on the server. Add it in your environment settings.',
+        message:
+          'Administrator setup required: GEMINI_API_KEY is missing on the server. Add it in your environment settings and restart.',
       });
       clientWs.close();
       return;
     }
+
+    // Keep WebSocket alive across proxies during quiet thinking pauses
+    const pingTimer = setInterval(() => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.ping();
+      }
+    }, 25_000);
 
     clientWs.on('message', async (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as {
           type: string;
           data?: string;
-          text?: string;
           level?: string;
           topic?: string;
           mode?: string;
@@ -77,6 +85,7 @@ async function createServer() {
           lessonTitle?: string;
           lessonConcept?: string;
           commonMistakes?: string[];
+          learnerName?: string;
         };
 
         if (msg.type === 'setup') {
@@ -101,9 +110,10 @@ async function createServer() {
             lessonTitle: msg.lessonTitle,
             lessonConcept: msg.lessonConcept,
             commonMistakes: msg.commonMistakes,
+            learnerName: msg.learnerName,
           });
 
-          const session = await liveAi.live.connect({
+          const session = await getLiveAi().live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
@@ -171,7 +181,7 @@ async function createServer() {
                 role: 'user',
                 parts: [
                   {
-                    text: `[Conversation started] Greet the learner warmly in natural English suited for ${normLevel} on "${msg.topic || 'Daily Life'}", and ask one friendly opening question so they can start speaking right away.`,
+                    text: `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly in natural spoken English suited for ${normLevel} on "${msg.topic || 'Daily Life'}", and ask one friendly opening question so they can start speaking immediately.`,
                   },
                 ],
               },
@@ -184,14 +194,6 @@ async function createServer() {
         if (msg.type === 'audio' && msg.data && liveSession) {
           liveSession.sendRealtimeInput({
             audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
-          });
-          return;
-        }
-
-        if (msg.type === 'text' && msg.text && liveSession) {
-          liveSession.sendClientContent({
-            turns: [{ role: 'user', parts: [{ text: msg.text.slice(0, 1500) }] }],
-            turnComplete: true,
           });
           return;
         }
@@ -216,6 +218,7 @@ async function createServer() {
 
     clientWs.on('close', () => {
       isClosing = true;
+      clearInterval(pingTimer);
       if (liveSession) {
         try {
           liveSession.close();

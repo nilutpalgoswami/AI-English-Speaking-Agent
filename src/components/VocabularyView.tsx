@@ -107,7 +107,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
             value={selectedTopic}
             onChange={(e) => setSelectedTopic(e.target.value)}
             aria-label="Vocabulary topic"
-            className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm text-slate-800 dark:text-slate-100"
+            className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] px-3 text-sm text-slate-800 dark:text-slate-100"
           >
             {CONVERSATION_TOPICS.map((t) => (
               <option key={t.id} value={t.name}>
@@ -119,7 +119,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
             type="button"
             onClick={() => void handleGenerate()}
             disabled={loading}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium flex items-center gap-2 transition-colors whitespace-nowrap"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             Generate Words
@@ -135,7 +135,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
 
       {/* Discover Section */}
       <section className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
           Recommended for {levelMeta.shortLabel} · {selectedTopic}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -144,7 +144,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
             return (
               <div
                 key={item.word}
-                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4"
+                className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -161,7 +161,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                         type="button"
                         onClick={() => void handleSpeak(`gen_slow_${item.word}`, `${item.word}. ${item.example}`, 0.8)}
                         aria-label={`Hear slow pronunciation of ${item.word}`}
-                        className="min-h-[36px] px-2.5 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-indigo-400 transition-colors"
+                        className="min-h-[38px] px-2.5 flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-teal-500 transition-colors"
                       >
                         0.8x
                       </button>
@@ -169,7 +169,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                         type="button"
                         onClick={() => void handleSpeak(`gen_${item.word}`, `${item.word}. ${item.example}`, 1.0)}
                         aria-label={`Hear normal pronunciation of ${item.word}`}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors"
                       >
                         <Volume2 className={`w-4 h-4 ${playingWord === `gen_${item.word}` ? 'animate-pulse' : ''}`} />
                       </button>
@@ -184,7 +184,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                       Assamese: {item.assameseMeaning}
                     </p>
                   )}
-                  <p className="text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800/80 leading-relaxed">
                     “{item.example}”
                   </p>
                 </div>
@@ -193,7 +193,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                   type="button"
                   disabled={alreadySaved}
                   onClick={() => void onSaveWord(item)}
-                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-indigo-400 text-xs font-semibold text-slate-800 dark:text-slate-200 disabled:opacity-60 flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 hover:border-teal-500 text-xs font-semibold text-slate-800 dark:text-slate-200 disabled:opacity-60 flex items-center justify-center gap-1.5 transition-colors"
                 >
                   {alreadySaved ? (
                     <>
@@ -202,7 +202,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                     </>
                   ) : (
                     <>
-                      <BookmarkPlus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <BookmarkPlus className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                       Save to My Vocabulary
                     </>
                   )}
@@ -217,7 +217,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
       <section className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               My Saved Vocabulary
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -225,15 +225,15 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-800/80">
             {(['all', 'learning', 'mastered'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setFilter(tab)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-colors ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
                   filter === tab
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                    ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
@@ -245,10 +245,10 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
 
         {filteredSaved.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-            Save words from the recommendations above or from live conversations to build your personal deck.
+            Save words from the recommendations above or from live voice sessions to build your personal deck.
           </div>
         ) : (
-          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 overflow-hidden">
             {filteredSaved.map((w) => (
               <div
                 key={w.id}
@@ -280,7 +280,7 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSpeak(`slow_${w.id}`, `${w.word}. ${w.example}`, 0.8)}
-                    className="min-h-[40px] px-2.5 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition-colors"
+                    className="min-h-[40px] px-2.5 flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-teal-700 transition-colors"
                     aria-label={`Play ${w.word} slowly`}
                   >
                     0.8x
@@ -288,18 +288,18 @@ export const VocabularyView: React.FC<VocabularyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSpeak(w.id, `${w.word}. ${w.example}`, 1.0)}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition-colors"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-teal-700 transition-colors"
                     aria-label={`Play ${w.word}`}
                   >
-                    <Volume2 className={`w-4 h-4 ${playingWord === w.id ? 'animate-pulse text-indigo-600' : ''}`} />
+                    <Volume2 className={`w-4 h-4 ${playingWord === w.id ? 'animate-pulse text-teal-600' : ''}`} />
                   </button>
                   <button
                     type="button"
                     onClick={() => void onToggleMastered(w.id, !w.mastered)}
-                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                       w.mastered
                         ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/50'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-teal-50 dark:hover:bg-teal-950/50'
                     }`}
                   >
                     {w.mastered ? 'Mastered' : 'Mark Mastered'}

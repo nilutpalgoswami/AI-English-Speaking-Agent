@@ -114,16 +114,16 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
     case 'auth/popup-closed-by-user':
       return {
         code,
-        title: 'Sign-in closed',
-        message: 'You closed the Google sign-in window before finishing. You can retry anytime or continue in Guest Mode.',
+        title: 'Sign-in window closed',
+        message: 'You closed the Google sign-in popup before completing sign-in. Tap Continue with Google to try again.',
         isUserCancelled: true,
         canTryRedirect: false,
       };
     case 'auth/cancelled-popup-request':
       return {
         code,
-        title: 'Duplicate sign-in request',
-        message: 'Another sign-in window was already open. Please complete sign-in in the active popup or click Retry.',
+        title: 'Sign-in already in progress',
+        message: 'Another Google sign-in window is already open. Complete it or click Continue with Google again.',
         isUserCancelled: true,
         canTryRedirect: false,
       };
@@ -131,7 +131,7 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
       return {
         code,
         title: 'Domain not authorized for Google Sign-In',
-        message: `Firebase blocked Google Sign-In because "${host}" is not listed in Firebase Authorized Domains yet. Guest Mode still works completely.`,
+        message: `Firebase blocked Google Sign-In because "${host}" is not listed in Firebase Authorized Domains yet.`,
         isUserCancelled: false,
         canTryRedirect: false,
         configHelp: `Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains (Project: ${firebaseConfig.projectId}).`,
@@ -140,15 +140,15 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
       return {
         code,
         title: 'Browser blocked the sign-in popup',
-        message: 'Your browser blocked the Google sign-in popup window. Allow popups for this site or try Redirect Sign-In.',
+        message: 'Your browser blocked the Google sign-in popup window. Allow popups for this site or use Redirect Sign-In below.',
         isUserCancelled: false,
         canTryRedirect: true,
       };
     case 'auth/operation-not-allowed':
       return {
         code,
-        title: 'Google provider is disabled',
-        message: 'Google Sign-In is not enabled in this Firebase project yet. You can continue using Guest Mode.',
+        title: 'Google Sign-In is disabled',
+        message: 'The Google Authentication provider is not enabled in this Firebase project yet.',
         isUserCancelled: false,
         canTryRedirect: false,
         configHelp: `Enable Google under Firebase Console → Authentication → Sign-in method (Project: ${firebaseConfig.projectId}).`,
@@ -159,7 +159,7 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
       return {
         code,
         title: 'Firebase configuration error',
-        message: 'Firebase Authentication is not configured properly for this deployment. Guest Mode remains available.',
+        message: 'Firebase Authentication is not configured properly for this deployment.',
         isUserCancelled: false,
         canTryRedirect: false,
         configHelp: 'Verify apiKey, authDomain, projectId, and appId in firebase-applet-config.json.',
@@ -168,15 +168,15 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
       return {
         code,
         title: 'Network error during sign-in',
-        message: 'Could not reach Google Authentication servers. Check your internet connection and retry.',
+        message: 'Could not reach Google Authentication servers. Check your internet connection and try again.',
         isUserCancelled: false,
         canTryRedirect: false,
       };
     case 'auth/web-storage-unsupported':
       return {
         code,
-        title: 'Third-party cookies / storage blocked',
-        message: 'Your browser blocked storage needed for Google Sign-In. Enable cookies or continue in Guest Mode.',
+        title: 'Browser storage or cookies blocked',
+        message: 'Your browser blocked cookies or storage required for Google Sign-In. Enable cookies for this site and retry.',
         isUserCancelled: false,
         canTryRedirect: false,
       };
@@ -185,9 +185,9 @@ export function parseFirebaseAuthError(error: unknown): ParsedAuthError {
       return {
         code,
         title: 'Google Sign-In failed',
-        message: `Authentication failed (${code}). You can retry or continue learning in Guest Mode without signing in.`,
+        message: `Authentication could not be completed (${code}). Please retry or try Redirect Sign-In.`,
         isUserCancelled: false,
-        canTryRedirect: code === 'auth/internal-error',
+        canTryRedirect: true,
       };
   }
 }

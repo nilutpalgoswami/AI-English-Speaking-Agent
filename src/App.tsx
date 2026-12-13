@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
-  AlertCircle,
   AudioLines,
   BookOpen,
   Briefcase,
@@ -10,7 +9,7 @@ import {
   Flame,
   GraduationCap,
   History,
-  LogIn,
+  Loader2,
   LogOut,
   Map,
   Mic,
@@ -19,7 +18,6 @@ import {
   Sun,
   TrendingUp,
   UserRound,
-  X,
 } from 'lucide-react';
 import {
   auth,
@@ -65,6 +63,7 @@ import {
   VocabularyItem,
 } from './types';
 import { safeApiFetch } from './utils/apiClient';
+import { SignInScreen } from './components/SignInScreen';
 import { SpeakingRoom } from './components/SpeakingRoom';
 import { LearningPathView } from './components/LearningPathView';
 import { TodaysLessonView } from './components/TodaysLessonView';
@@ -83,13 +82,14 @@ const PRACTICE_SECTIONS: AppSection[] = ['vocabulary', 'grammar', 'pronunciation
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [dataLoading, setDataLoading] = useState(false);
   const [section, setSection] = useState<AppSection>('speak');
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
   );
 
-  // Learner data state
-  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile());
+  // Learner data state (strictly hydrated from Firebase Firestore for authenticated user)
+  const [profile, setProfile] = useState<UserProfile>(() => createDefaultProfile('', 'Learner'));
   const [sessions, setSessions] = useState<SpeakingSessionRecord[]>([]);
   const [vocabList, setVocabList] = useState<VocabularyItem[]>([]);
   const [dailyLogs, setDailyLogs] = useState<DailyProgressRecord[]>([]);
@@ -115,6 +115,19 @@ export default function App() {
     }, 3500);
   }, []);
 
+  // Prevent browser auto-restoring deep scroll position on mobile PWA open
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  // Always start every section cleanly at top of screen (prevents mobile downward scroll drift)
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  }, [section, user?.uid]);
+
   // Theme sync
   const toggleTheme = () => {
     setDarkMode((prev) => {
@@ -123,7 +136,7 @@ export default function App() {
       try {
         localStorage.setItem('speakup-theme', next ? 'dark' : 'light');
       } catch {
-        // ignore
+        // ignore storage restrictions
       }
       return next;
     });
@@ -135,7 +148,7 @@ export default function App() {
     void consumeGoogleRedirectResult()
       .then((redirectedUser) => {
         if (!cancelled && redirectedUser) {
-          showToast('Signed in — progress now syncs to the cloud.');
+          showToast('Signed in with Google — welcome back!');
         }
       })
       .catch((err) => {
@@ -154,16 +167,25 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Load user data when auth readiness or user changes
+  // Load authenticated user's Firestore data
   useEffect(() => {
     if (!authReady) return;
+    if (!user) {
+      setSessions([]);
+      setVocabList([]);
+      setDailyLogs([]);
+      setDataLoading(false);
+      return;
+    }
+
     let cancelled = false;
-    const uid = user?.uid || null;
+    setDataLoading(true);
+    const uid = user.uid;
 
     const hydrate = async () => {
       try {
         const [loadedProfile, loadedSessions, loadedVocab, loadedDaily] = await Promise.all([
-          loadUserProfile(uid, user?.displayName),
+          loadUserProfile(uid, user.displayName),
           loadSpeakingSessions(uid),
           loadVocabulary(uid),
           loadDailyLogs(uid),
@@ -181,6 +203,11 @@ export default function App() {
         setActiveLesson(nextLesson);
       } catch (err) {
         console.error('Failed to hydrate learner profile:', err);
+        if (!cancelled) {
+          showToast('Could not load cloud progress. Please refresh to retry.');
+        }
+      } finally {
+        if (!cancelled) setDataLoading(false);
       }
     };
 
@@ -188,23 +215,17 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user?.uid, user?.displayName]);
-
-  const uid = user?.uid || null;
+  }, [authReady, user, showToast]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
     setAuthError(null);
     try {
       await signInWithGoogle();
-      showToast('Signed in — progress now syncs to the cloud.');
+      showToast('Signed in with Google.');
     } catch (err) {
       const parsed = parseFirebaseAuthError(err);
-      if (parsed.isUserCancelled) {
-        showToast(parsed.message);
-      } else {
-        setAuthError(parsed);
-      }
+      setAuthError(parsed);
     } finally {
       setAuthLoading(false);
     }
@@ -226,11 +247,44 @@ export default function App() {
     setAuthError(null);
     try {
       await signOutUser();
-      showToast('Signed out — Guest Mode active (progress saved locally).');
+      setSection('speak');
+      showToast('Signed out safely.');
     } finally {
       setAuthLoading(false);
     }
   };
+
+  // Initial auth check loading state
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F7F9FB] dark:bg-[#0B1117] text-slate-900 dark:text-slate-100 flex flex-col items-center justify-center gap-4 px-6">
+        <div className="w-12 h-12 rounded-2xl bg-teal-700 dark:bg-teal-600 flex items-center justify-center text-white shadow-sm">
+          <Mic className="w-6 h-6" />
+        </div>
+        <div className="flex items-center gap-2.5 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400" />
+          <span>Opening SpeakUp AI...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Protected Learning Dashboard: Google Sign-In strictly required (zero Guest Mode)
+  if (!user) {
+    return (
+      <SignInScreen
+        loading={authLoading}
+        authError={authError}
+        darkMode={darkMode}
+        onToggleTheme={toggleTheme}
+        onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
+        onDismissError={() => setAuthError(null)}
+      />
+    );
+  }
+
+  const uid = user.uid;
 
   const handleUpdatePreferences = async (
     patch: Partial<
@@ -260,15 +314,12 @@ export default function App() {
     showToast(`Learning level updated to ${meta.shortLabel}.`);
   };
 
-  const handleRecordMistake = useCallback(
-    (mistakeCategory: string) => {
-      if (!mistakeCategory.trim()) return;
-      void recordCommonMistake(uid, profile, mistakeCategory)
-        .then((updated) => setProfile(updated))
-        .catch(() => {});
-    },
-    [uid, profile]
-  );
+  const handleRecordMistake = (mistakeCategory: string) => {
+    if (!mistakeCategory.trim()) return;
+    void recordCommonMistake(uid, profile, mistakeCategory)
+      .then((updated) => setProfile(updated))
+      .catch(() => {});
+  };
 
   const handleSaveWord = async (vocab: SuggestedVocab) => {
     try {
@@ -492,35 +543,38 @@ export default function App() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'speak', label: 'AI Speaking Room', icon: Mic },
+    { id: 'speak', label: 'Speaking Room', icon: Mic },
     { id: 'path', label: 'My Learning Path', icon: Map },
     { id: 'lesson', label: "Today's Lesson", icon: GraduationCap },
-    { id: 'topics', label: 'Conversation Topics', icon: Compass },
+    { id: 'topics', label: 'Daily Topics', icon: Compass },
     { id: 'challenge', label: 'Daily Challenge', icon: Flame },
-    { id: 'vocabulary', label: 'Vocabulary Builder', icon: BookOpen },
-    { id: 'grammar', label: 'Grammar Practice', icon: SpellCheck },
+    { id: 'vocabulary', label: 'Vocabulary', icon: BookOpen },
+    { id: 'grammar', label: 'Grammar', icon: SpellCheck },
     { id: 'pronunciation', label: 'Pronunciation', icon: AudioLines },
     { id: 'interview', label: 'Interview Practice', icon: Briefcase },
-    { id: 'progress', label: 'Daily Progress', icon: TrendingUp },
-    { id: 'history', label: 'Learning History', icon: History },
+    { id: 'progress', label: 'Dashboard', icon: TrendingUp },
+    { id: 'history', label: 'Speaking Sessions', icon: History },
   ];
 
   const isPracticeTabActive = PRACTICE_SECTIONS.includes(section);
   const isProgressTabActive = section === 'progress' || section === 'history';
   const currentLevelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
+  const learnerFirstName = (user.displayName || profile.displayName || 'Learner').trim().split(/\s+/)[0];
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 dark:bg-[#0B0F1A] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#F7F9FB] dark:bg-[#0B1117] text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 shrink-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-slate-950/70 sticky top-0 h-screen">
+      <aside className="hidden md:flex md:flex-col md:w-64 lg:w-72 shrink-0 border-r border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#111822] sticky top-0 h-screen">
         <div className="px-6 py-5 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/icon.svg" alt="SpeakUp AI" className="w-8 h-8 rounded-lg shrink-0" />
+            <div className="w-9 h-9 rounded-xl bg-teal-700 dark:bg-teal-600 flex items-center justify-center text-white shrink-0">
+              <Mic className="w-4.5 h-4.5" />
+            </div>
             <div className="min-w-0">
               <span className="block font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
                 SpeakUp AI
               </span>
-              <span className="block text-[11px] text-indigo-600 dark:text-indigo-400 font-medium truncate">
+              <span className="block text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
                 {currentLevelMeta.badge} · {(profile.completedLessons || []).length}/{LESSON_CURRICULUM.length} lessons
               </span>
             </div>
@@ -538,8 +592,8 @@ export default function App() {
                 onClick={() => setSection(item.id)}
                 className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors text-left ${
                   active
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
+                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -562,44 +616,45 @@ export default function App() {
               {darkMode ? 'Light' : 'Dark'}
             </button>
 
-            {user ? (
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                disabled={authLoading}
-                className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSignIn()}
-                disabled={authLoading}
-                className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Sign In
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              disabled={authLoading}
+              className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
+            </button>
           </div>
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate px-1 flex items-center gap-1.5">
-            <UserRound className="w-3 h-3 shrink-0" />
-            {user ? `Cloud Sync: ${user.displayName || user.email}` : 'Guest Mode · Saved locally'}
-          </p>
+          <div className="flex items-center gap-2 px-1 pt-0.5 min-w-0">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'User'}
+                className="w-5 h-5 rounded-full shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <UserRound className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {user.displayName || user.email}
+            </span>
+          </div>
         </div>
       </aside>
 
       {/* Mobile Compact Sticky Top Bar (52px height) */}
-      <header className="md:hidden sticky top-0 z-30 h-[52px] px-4 flex items-center justify-between bg-white/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      <header className="md:hidden sticky top-0 z-30 h-[52px] px-4 flex items-center justify-between bg-white/95 dark:bg-[#111822]/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800">
         <button
           type="button"
           onClick={() => setSection('speak')}
-          className="flex items-center gap-2 min-h-[40px] whitespace-nowrap shrink-0"
+          className="flex items-center gap-2 min-h-[44px] whitespace-nowrap shrink-0"
         >
-          <img src="/icon.svg" alt="SpeakUp AI" className="w-7 h-7 rounded-lg" />
+          <div className="w-7 h-7 rounded-lg bg-teal-700 dark:bg-teal-600 flex items-center justify-center text-white">
+            <Mic className="w-3.5 h-3.5" />
+          </div>
           <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
             SpeakUp AI
           </span>
@@ -611,17 +666,18 @@ export default function App() {
             type="button"
             onClick={toggleTheme}
             aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
           <button
             type="button"
-            onClick={() => void (user ? handleSignOut() : handleSignIn())}
+            onClick={() => void handleSignOut()}
             disabled={authLoading}
-            className="min-h-[38px] px-3 rounded-xl text-xs font-medium bg-slate-900 dark:bg-indigo-600 text-white whitespace-nowrap"
+            aria-label="Sign out"
+            className="min-h-[40px] px-3 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
           >
-            {user ? 'Sign Out' : 'Guest · Sign In'}
+            Sign Out
           </button>
         </div>
       </header>
@@ -629,67 +685,10 @@ export default function App() {
       {/* Main Content Canvas */}
       <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-5 sm:pt-8 pb-24 md:pb-10">
         <div className="max-w-6xl mx-auto space-y-5">
-          {/* Actionable Firebase Auth Error Banner (never fakes cancellation) */}
-          {authError && (
-            <div
-              role="alert"
-              className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 p-4 space-y-2.5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
-                  <div className="space-y-1 text-xs sm:text-sm">
-                    <p className="font-semibold text-amber-900 dark:text-amber-200">
-                      {authError.title}{' '}
-                      <span className="font-mono-num text-[11px] font-normal opacity-80">
-                        ({authError.code})
-                      </span>
-                    </p>
-                    <p className="text-amber-800 dark:text-amber-200/90">{authError.message}</p>
-                    {authError.configHelp && (
-                      <p className="text-xs text-amber-700 dark:text-amber-300/90 leading-relaxed">
-                        Setup fix: {authError.configHelp}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAuthError(null)}
-                  aria-label="Dismiss sign-in notice"
-                  className="p-1 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 pl-6">
-                <button
-                  type="button"
-                  onClick={() => void handleSignIn()}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-medium transition-colors"
-                >
-                  Retry Sign-In
-                </button>
-                {authError.canTryRedirect && (
-                  <button
-                    type="button"
-                    onClick={() => void handleSignInRedirect()}
-                    className="min-h-[34px] px-3 py-1 rounded-lg border border-amber-400 dark:border-amber-700 text-xs font-medium text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
-                  >
-                    Try Redirect Sign-In
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthError(null);
-                    showToast('Guest Mode active — all speaking practice works without signing in.');
-                  }}
-                  className="min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium text-amber-800 dark:text-amber-300 hover:underline"
-                >
-                  Continue in Guest Mode
-                </button>
-              </div>
+          {dataLoading && (
+            <div className="rounded-xl bg-white dark:bg-[#111822] border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 dark:text-teal-400" />
+              <span>Syncing your learning path and sessions...</span>
             </div>
           )}
 
@@ -710,7 +709,7 @@ export default function App() {
                   onClick={() => setSection(tab.id)}
                   className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     section === tab.id
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -723,6 +722,7 @@ export default function App() {
           {section === 'speak' && (
             <SpeakingRoom
               profile={profile}
+              learnerFirstName={learnerFirstName}
               topic={activeTopic}
               sessionMode={sessionMode}
               interviewRole={interviewRole}
@@ -821,6 +821,7 @@ export default function App() {
               onStartSpeaking={() => setSection('speak')}
               onResumeLesson={openLesson}
               onOpenLearningPath={() => setSection('path')}
+              onNavigateSection={(sec) => setSection(sec)}
               onDeleteSession={handleDeleteSession}
             />
           )}
@@ -830,7 +831,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Tab Navigation (5 ergonomic thumb-zone tabs) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#111822]/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 pb-safe"
       >
         <div className="grid grid-cols-5 h-16 items-center">
           {[
@@ -858,7 +859,7 @@ export default function App() {
                 onClick={() => setSection(tab.id)}
                 className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors ${
                   tab.active
-                    ? 'text-indigo-600 dark:text-indigo-400'
+                    ? 'text-teal-700 dark:text-teal-400 font-semibold'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
@@ -870,7 +871,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Level Assessment Modal */}
+      {/* Voice-Only Level Assessment Modal */}
       <LevelAssessmentModal
         isOpen={assessmentOpen}
         currentLevel={profile.level}
@@ -882,7 +883,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 right-4 z-50 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white px-4 py-2.5 text-xs font-medium shadow-lg flex items-center gap-2"
+          className="fixed bottom-20 md:bottom-6 right-4 z-50 rounded-xl bg-slate-900 dark:bg-teal-600 text-white px-4 py-2.5 text-xs font-medium shadow-lg flex items-center gap-2"
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{toast}</span>

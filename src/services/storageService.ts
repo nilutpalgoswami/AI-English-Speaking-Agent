@@ -24,11 +24,6 @@ import {
   VocabularyItem,
 } from '../types';
 
-const LS_PROFILE = 'speakup_profile_v1';
-const LS_SESSIONS = 'speakup_sessions_v1';
-const LS_VOCAB = 'speakup_vocab_v1';
-const LS_DAILY = 'speakup_daily_v1';
-
 export type RoutineCategory = 'vocab' | 'grammar' | 'conversation' | 'pronunciation' | 'revision';
 
 export function getTodayDateString(): string {
@@ -48,7 +43,7 @@ export function getYesterdayDateString(): string {
   return `${y}-${m}-${day}`;
 }
 
-export function createDefaultProfile(userId = 'guest', displayName = 'Learner'): UserProfile {
+export function createDefaultProfile(userId: string, displayName = 'Learner'): UserProfile {
   return {
     userId,
     displayName: displayName.slice(0, 80) || 'Learner',
@@ -143,30 +138,8 @@ function toMs(value: unknown): number {
   return Date.now();
 }
 
-function safeReadLocal<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function safeWriteLocal<T>(key: string, data: T): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch {
-    // ignore storage quota error
-  }
-}
-
-// ---------- Profile ----------
-export async function loadUserProfile(uid: string | null, displayName?: string | null): Promise<UserProfile> {
-  if (!uid) {
-    const local = safeReadLocal<Partial<UserProfile> | null>(LS_PROFILE, null);
-    return hydrateProfile(local, 'guest', displayName);
-  }
-
+// ---------- Profile (Firestore Only — Authenticated Users) ----------
+export async function loadUserProfile(uid: string, displayName?: string | null): Promise<UserProfile> {
   const path = `users/${uid}`;
   try {
     const ref = doc(db, 'users', uid);
@@ -176,9 +149,7 @@ export async function loadUserProfile(uid: string | null, displayName?: string |
       return hydrateProfile(data, uid, displayName);
     }
 
-    // Bootstrap profile on first sign-in (preserving guest progress & preferences)
-    const local = safeReadLocal<Partial<UserProfile> | null>(LS_PROFILE, null);
-    const fresh = hydrateProfile(local, uid, displayName || local?.displayName || 'Learner');
+    const fresh = createDefaultProfile(uid, displayName || 'Learner');
 
     await setDoc(ref, {
       userId: fresh.userId,
@@ -214,7 +185,7 @@ export async function loadUserProfile(uid: string | null, displayName?: string |
 }
 
 export async function updateProfilePreferences(
-  uid: string | null,
+  uid: string,
   current: UserProfile,
   patch: Partial<
     Pick<
@@ -234,15 +205,9 @@ export async function updateProfilePreferences(
     currentLessonId: (patch.currentLessonId ?? current.currentLessonId).slice(0, 32) || 'l0-1',
   };
 
-  if (!uid) {
-    safeWriteLocal(LS_PROFILE, next);
-    return next;
-  }
-
   const path = `users/${uid}`;
   try {
-    const ref = doc(db, 'users', uid);
-    await updateDoc(ref, {
+    await updateDoc(doc(db, 'users', uid), {
       displayName: next.displayName,
       level: next.level,
       preferredTopic: next.preferredTopic,
@@ -259,7 +224,7 @@ export async function updateProfilePreferences(
 }
 
 export async function completeLessonRecord(
-  uid: string | null,
+  uid: string,
   current: UserProfile,
   payload: {
     lessonId: string;
@@ -287,11 +252,6 @@ export async function completeLessonRecord(
     commonMistakes,
   };
 
-  if (!uid) {
-    safeWriteLocal(LS_PROFILE, nextProfile);
-    return nextProfile;
-  }
-
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -308,7 +268,7 @@ export async function completeLessonRecord(
 }
 
 export async function recordCommonMistake(
-  uid: string | null,
+  uid: string,
   current: UserProfile,
   mistakeCategory: string
 ): Promise<UserProfile> {
@@ -320,11 +280,6 @@ export async function recordCommonMistake(
     ...current,
     commonMistakes,
   };
-
-  if (!uid) {
-    safeWriteLocal(LS_PROFILE, nextProfile);
-    return nextProfile;
-  }
 
   const path = `users/${uid}`;
   try {
@@ -339,7 +294,7 @@ export async function recordCommonMistake(
 }
 
 export async function addRoutineMinutes(
-  uid: string | null,
+  uid: string,
   current: UserProfile,
   category: RoutineCategory,
   minutes: number
@@ -373,11 +328,6 @@ export async function addRoutineMinutes(
     ),
   };
 
-  if (!uid) {
-    safeWriteLocal(LS_PROFILE, nextProfile);
-    return nextProfile;
-  }
-
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -396,7 +346,7 @@ export async function addRoutineMinutes(
 }
 
 export async function recordPracticeStats(
-  uid: string | null,
+  uid: string,
   current: UserProfile,
   delta: {
     minutesDelta: number;
@@ -437,30 +387,6 @@ export async function recordPracticeStats(
         ? current.dailyChallengeCompleted
         : false,
   };
-
-  if (!uid) {
-    safeWriteLocal(LS_PROFILE, nextProfile);
-    const logs = safeReadLocal<Record<string, DailyProgressRecord>>(LS_DAILY, {});
-    const existing = logs[today] || {
-      date: today,
-      minutesPracticed: 0,
-      sessionsCompleted: 0,
-      correctionsReviewed: 0,
-      wordsLearned: 0,
-      challengeDone: false,
-    };
-    const nextLog: DailyProgressRecord = {
-      date: today,
-      minutesPracticed: Math.min(1440, existing.minutesPracticed + Math.max(0, Math.round(delta.minutesDelta))),
-      sessionsCompleted: Math.min(200, existing.sessionsCompleted + Math.max(0, Math.round(delta.sessionsDelta))),
-      correctionsReviewed: Math.min(500, existing.correctionsReviewed + Math.max(0, Math.round(delta.correctionsDelta))),
-      wordsLearned: Math.min(200, existing.wordsLearned + Math.max(0, Math.round(delta.wordsDelta || 0))),
-      challengeDone: existing.challengeDone || Boolean(delta.challengeDone),
-    };
-    logs[today] = nextLog;
-    safeWriteLocal(LS_DAILY, logs);
-    return { profile: nextProfile, dailyLog: nextLog };
-  }
 
   const profilePath = `users/${uid}`;
   try {
@@ -527,12 +453,7 @@ export async function recordPracticeStats(
 }
 
 // ---------- Sessions (Learning History) ----------
-export async function loadSpeakingSessions(uid: string | null): Promise<SpeakingSessionRecord[]> {
-  if (!uid) {
-    const local = safeReadLocal<SpeakingSessionRecord[]>(LS_SESSIONS, []);
-    return local.map((s) => ({ ...s, level: normalizeLevel(s.level) }));
-  }
-
+export async function loadSpeakingSessions(uid: string): Promise<SpeakingSessionRecord[]> {
   const path = `users/${uid}/sessions`;
   try {
     const q = query(
@@ -565,13 +486,13 @@ export async function loadSpeakingSessions(uid: string | null): Promise<Speaking
 }
 
 export async function saveSpeakingSession(
-  uid: string | null,
+  uid: string,
   input: Omit<SpeakingSessionRecord, 'id' | 'userId' | 'createdAtMs'>
 ): Promise<SpeakingSessionRecord> {
   const id = makeDocId('sess');
   const record: SpeakingSessionRecord = {
     id,
-    userId: uid || 'guest',
+    userId: uid,
     mode: input.mode,
     topic: input.topic.slice(0, 80) || 'Daily Life',
     level: normalizeLevel(input.level),
@@ -583,12 +504,6 @@ export async function saveSpeakingSession(
     correctionsCount: Math.min(200, Math.max(0, Math.round(input.correctionsCount))),
     createdAtMs: Date.now(),
   };
-
-  if (!uid) {
-    const existing = safeReadLocal<SpeakingSessionRecord[]>(LS_SESSIONS, []);
-    safeWriteLocal(LS_SESSIONS, [record, ...existing].slice(0, 40));
-    return record;
-  }
 
   const path = `users/${uid}/sessions/${id}`;
   try {
@@ -614,16 +529,7 @@ export async function saveSpeakingSession(
   }
 }
 
-export async function deleteSpeakingSession(uid: string | null, sessionId: string): Promise<void> {
-  if (!uid) {
-    const existing = safeReadLocal<SpeakingSessionRecord[]>(LS_SESSIONS, []);
-    safeWriteLocal(
-      LS_SESSIONS,
-      existing.filter((s) => s.id !== sessionId)
-    );
-    return;
-  }
-
+export async function deleteSpeakingSession(uid: string, sessionId: string): Promise<void> {
   const path = `users/${uid}/sessions/${sessionId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
@@ -633,12 +539,7 @@ export async function deleteSpeakingSession(uid: string | null, sessionId: strin
 }
 
 // ---------- Vocabulary ----------
-export async function loadVocabulary(uid: string | null): Promise<VocabularyItem[]> {
-  if (!uid) {
-    const local = safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
-    return local.map((w) => ({ ...w, level: normalizeLevel(w.level) }));
-  }
-
+export async function loadVocabulary(uid: string): Promise<VocabularyItem[]> {
   const path = `users/${uid}/vocabulary`;
   try {
     const q = query(
@@ -669,13 +570,13 @@ export async function loadVocabulary(uid: string | null): Promise<VocabularyItem
 }
 
 export async function saveVocabularyWord(
-  uid: string | null,
+  uid: string,
   input: Omit<VocabularyItem, 'id' | 'userId' | 'createdAtMs' | 'mastered'>
 ): Promise<VocabularyItem> {
   const id = makeDocId('word');
   const item: VocabularyItem = {
     id,
-    userId: uid || 'guest',
+    userId: uid,
     word: input.word.trim().slice(0, 80) || 'Expression',
     phonetic: (input.phonetic || '').trim().slice(0, 80),
     meaning: input.meaning.trim().slice(0, 400) || 'Useful English expression',
@@ -685,12 +586,6 @@ export async function saveVocabularyWord(
     mastered: false,
     createdAtMs: Date.now(),
   };
-
-  if (!uid) {
-    const existing = safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
-    safeWriteLocal(LS_VOCAB, [item, ...existing].slice(0, 120));
-    return item;
-  }
 
   const path = `users/${uid}/vocabulary/${id}`;
   try {
@@ -713,19 +608,10 @@ export async function saveVocabularyWord(
 }
 
 export async function toggleVocabularyMastered(
-  uid: string | null,
+  uid: string,
   wordId: string,
   mastered: boolean
 ): Promise<void> {
-  if (!uid) {
-    const existing = safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
-    safeWriteLocal(
-      LS_VOCAB,
-      existing.map((w) => (w.id === wordId ? { ...w, mastered } : w))
-    );
-    return;
-  }
-
   const path = `users/${uid}/vocabulary/${wordId}`;
   try {
     await updateDoc(doc(db, 'users', uid, 'vocabulary', wordId), {
@@ -737,16 +623,7 @@ export async function toggleVocabularyMastered(
   }
 }
 
-export async function deleteVocabularyWord(uid: string | null, wordId: string): Promise<void> {
-  if (!uid) {
-    const existing = safeReadLocal<VocabularyItem[]>(LS_VOCAB, []);
-    safeWriteLocal(
-      LS_VOCAB,
-      existing.filter((w) => w.id !== wordId)
-    );
-    return;
-  }
-
+export async function deleteVocabularyWord(uid: string, wordId: string): Promise<void> {
   const path = `users/${uid}/vocabulary/${wordId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'vocabulary', wordId));
@@ -756,12 +633,7 @@ export async function deleteVocabularyWord(uid: string | null, wordId: string): 
 }
 
 // ---------- Daily Logs ----------
-export async function loadDailyLogs(uid: string | null): Promise<DailyProgressRecord[]> {
-  if (!uid) {
-    const map = safeReadLocal<Record<string, DailyProgressRecord>>(LS_DAILY, {});
-    return Object.values(map).sort((a, b) => a.date.localeCompare(b.date)).slice(-14);
-  }
-
+export async function loadDailyLogs(uid: string): Promise<DailyProgressRecord[]> {
   const path = `users/${uid}/dailyLogs`;
   try {
     const q = query(

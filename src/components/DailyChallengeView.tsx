@@ -31,7 +31,6 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   const [challenge, setChallenge] = useState<DailyChallengeData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [responseText, setResponseText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [evaluating, setEvaluating] = useState(false);
@@ -80,31 +79,25 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
     };
   }, [fetchChallenge]);
 
-  const evaluateResponse = async (opts: { audioBlob?: Blob; mimeType?: string; text?: string }) => {
+  const evaluateVoiceResponse = async (audioBlob: Blob, mimeType: string) => {
     if (!challenge) return;
     setEvaluating(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = {
-        action: 'evaluate',
-        level: profile.level,
-        promptQuestion: challenge.promptQuestion,
-      };
-      if (opts.audioBlob) {
-        body.audioBase64 = await blobToBase64(opts.audioBlob);
-        body.mimeType = opts.mimeType || 'audio/webm';
-      }
-      if (opts.text) {
-        body.userResponse = opts.text;
-      }
-
+      const audioBase64 = await blobToBase64(audioBlob);
       const data = await safeApiFetch<DailyChallengeEvaluation>('/api/practice/challenge', {
         method: 'POST',
-        body,
+        body: {
+          action: 'evaluate',
+          level: profile.level,
+          promptQuestion: challenge.promptQuestion,
+          audioBase64,
+          mimeType,
+        },
         timeoutMs: 30000,
       });
       if (typeof data.fluencyScore !== 'number') {
-        throw new Error('Could not evaluate your response.');
+        throw new Error('Could not evaluate your spoken response.');
       }
       setEvaluation(data);
       await onChallengeCompleted(Math.max(1, Math.ceil(recordSeconds / 60)), data.grammarNotes.length);
@@ -145,10 +138,10 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 500) {
-          setError('Recording was too short—speak for at least a few seconds.');
+          setError('Recording was too short — speak aloud for at least a few seconds.');
           return;
         }
-        await evaluateResponse({ audioBlob: blob, mimeType });
+        await evaluateVoiceResponse(blob, mimeType);
       };
 
       recorder.start();
@@ -158,7 +151,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
-      setError('Microphone permission is needed to record, or you can write your answer below.');
+      setError('Microphone permission is required for the Daily Speaking Challenge. Allow mic access and try again.');
     }
   };
 
@@ -183,12 +176,12 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
     <div className="space-y-6 pb-8 max-w-4xl">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Daily English Challenge
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Daily Speaking Challenge
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {today} · {levelMeta.shortLabel} ·{' '}
-            {isDoneToday ? 'Completed today' : 'Build your speaking streak'}
+            {isDoneToday ? 'Completed today' : 'Build your speaking streak aloud'}
           </p>
         </div>
 
@@ -196,7 +189,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
           type="button"
           onClick={() => void fetchChallenge()}
           disabled={loading}
-          className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors"
+          className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           New Prompt
@@ -204,23 +197,23 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
       </div>
 
       {loading ? (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 flex items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+        <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-10 flex items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <Loader2 className="w-5 h-5 animate-spin text-teal-700 dark:text-teal-400" />
           Preparing today’s speaking challenge...
         </div>
       ) : challenge ? (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+        <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-6 sm:p-8 space-y-6">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>Goal: ~{challenge.targetSeconds}s spoken answer</span>
               {isDoneToday && (
-                <span className="flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
                   <CheckCircle2 className="w-4 h-4" />
                   Completed
                 </span>
               )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
               {challenge.title}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -233,13 +226,13 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
 
           <div className="space-y-2">
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Helpful phrases you can weave in
+              Helpful spoken phrases you can use
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {challenge.helpfulPhrases.map((phrase, idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 px-3.5 py-2 text-xs text-slate-700 dark:text-slate-300"
+                  className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300"
                 >
                   “{phrase}”
                 </div>
@@ -247,68 +240,48 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
             </div>
           </div>
 
-          {/* Record Voice or Type Answer */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-            <div className="md:col-span-5 flex flex-col items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-5 gap-3">
-              <button
-                type="button"
-                disabled={evaluating}
-                onClick={() => void handleToggleRecord()}
-                className={`h-16 w-16 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
-                  isRecording
-                    ? 'bg-rose-600 shadow-rose-600/30'
-                    : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/25'
-                }`}
-                aria-label={isRecording ? 'Stop recording challenge answer' : 'Record challenge answer'}
-              >
-                {evaluating ? (
-                  <Loader2 className="w-7 h-7 animate-spin" />
-                ) : isRecording ? (
-                  <Square className="w-6 h-6 fill-current" />
-                ) : (
-                  <Mic className="w-7 h-7" />
-                )}
-              </button>
-              <div className="text-center">
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {evaluating
-                    ? 'Evaluating your answer...'
-                    : isRecording
-                      ? `Recording · ${recordSeconds}s (Tap to finish)`
-                      : 'Record your spoken answer'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onDiscussInRoom(challenge.promptQuestion)}
-                  className="mt-2 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
-                >
-                  Or practice this live in Speaking Room
-                </button>
-              </div>
+          {/* 100% Voice-Only Challenge Recording Studio */}
+          <div className="pt-5 border-t border-slate-200/90 dark:border-slate-800 flex flex-col items-center justify-center rounded-2xl bg-slate-50 dark:bg-slate-900/60 border p-6 sm:p-8 gap-4 text-center">
+            <button
+              type="button"
+              disabled={evaluating}
+              onClick={() => void handleToggleRecord()}
+              className={`h-20 w-20 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-95 ${
+                isRecording
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
+              }`}
+              aria-label={isRecording ? 'Stop recording challenge answer' : 'Record challenge answer'}
+            >
+              {evaluating ? (
+                <Loader2 className="w-8 h-8 animate-spin" />
+              ) : isRecording ? (
+                <Square className="w-7 h-7 fill-current" />
+              ) : (
+                <Mic className="w-8 h-8" />
+              )}
+            </button>
+
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {evaluating
+                  ? 'Analyzing your spoken answer...'
+                  : isRecording
+                    ? `Recording · ${recordSeconds}s / ${challenge.targetSeconds}s goal (Tap Stop when done)`
+                    : 'Tap the microphone and speak your answer aloud'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                English, Assamese, or Anglo-Assamese are all welcome.
+              </p>
             </div>
 
-            <div className="md:col-span-7 space-y-2.5">
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                Or write your response (English, Assamese, or Anglo-Assamese)
-              </label>
-              <textarea
-                rows={4}
-                value={responseText}
-                onChange={(e) => setResponseText(e.target.value)}
-                placeholder="Share your thoughts here and get instant fluency feedback..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={evaluating || responseText.trim().length < 5}
-                  onClick={() => void evaluateResponse({ text: responseText.trim() })}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium disabled:opacity-45 transition-colors"
-                >
-                  Submit &amp; Get Feedback
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => onDiscussInRoom(challenge.promptQuestion)}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:border-teal-500 transition-colors"
+            >
+              Or practice this live in the Speaking Room
+            </button>
           </div>
         </div>
       ) : null}
@@ -320,27 +293,32 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
       )}
 
       {evaluation && (
-        <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-            <div>
+        <section className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200/90 dark:border-slate-800">
+            <div className="space-y-1">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Challenge Feedback
+                Spoken Challenge Feedback
               </p>
-              <p className="text-sm text-slate-700 dark:text-slate-200 mt-1">
+              {evaluation.heardTranscript && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 italic">
+                  Heard: “{evaluation.heardTranscript}”
+                </p>
+              )}
+              <p className="text-sm text-slate-700 dark:text-slate-200">
                 {evaluation.clarityNote}
               </p>
             </div>
-            <div className="text-right">
-              <span className="text-3xl font-bold font-mono-num text-indigo-600 dark:text-indigo-400">
+            <div className="text-right shrink-0">
+              <span className="text-3xl font-bold font-mono-num text-teal-700 dark:text-teal-400">
                 {evaluation.fluencyScore}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 block">Fluency / 100</span>
             </div>
           </div>
 
-          <div className="rounded-xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/70 dark:border-indigo-900/60 p-4 space-y-2">
+          <div className="rounded-2xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-200/80 dark:border-teal-900/60 p-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+              <p className="text-xs font-semibold text-teal-800 dark:text-teal-300">
                 Natural Polished Version
               </p>
               <div className="flex items-center gap-3">
@@ -348,7 +326,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
                   type="button"
                   onClick={() => void handleListenImproved(0.8, 'slow')}
                   disabled={speakingImproved !== null}
-                  className="text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline flex items-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   {speakingImproved === 'slow' ? 'Playing...' : 'Slow (0.8x)'}
@@ -357,7 +335,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
                   type="button"
                   onClick={() => void handleListenImproved(1.0, 'normal')}
                   disabled={speakingImproved !== null}
-                  className="text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:underline flex items-center gap-1"
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline flex items-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   {speakingImproved === 'normal' ? 'Playing...' : 'Normal'}

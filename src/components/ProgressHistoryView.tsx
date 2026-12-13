@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  AudioLines,
+  BookMarked,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Flame,
+  GraduationCap,
   History,
   Mic,
   Play,
@@ -16,11 +20,13 @@ import {
   LESSON_CURRICULUM,
 } from '../data/curriculum';
 import {
+  AppSection,
   DailyProgressRecord,
   LessonUnit,
   SpeakingSessionRecord,
   UserProfile,
 } from '../types';
+import { getTodayDateString } from '../services/storageService';
 
 interface ProgressHistoryViewProps {
   activeTab: 'progress' | 'history';
@@ -34,6 +40,7 @@ interface ProgressHistoryViewProps {
   onStartSpeaking: () => void;
   onResumeLesson: (lesson: LessonUnit) => void;
   onOpenLearningPath: () => void;
+  onNavigateSection: (section: AppSection) => void;
   onDeleteSession: (sessionId: string) => Promise<void>;
 }
 
@@ -49,6 +56,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
   onStartSpeaking,
   onResumeLesson,
   onOpenLearningPath,
+  onNavigateSection,
   onDeleteSession,
 }) => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -79,6 +87,13 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
   const nextLesson = getNextRecommendedLesson(profile.completedLessons || [], profile.level);
   const completedCount = (profile.completedLessons || []).length;
   const totalLessons = LESSON_CURRICULUM.length;
+  const lessonPct = Math.round((completedCount / Math.max(1, totalLessons)) * 100);
+
+  const today = getTodayDateString();
+  const isRoutineToday = profile.dailyRoutineDate === today;
+  const pronunciationMinToday = isRoutineToday ? profile.dailyRoutinePronunciationMin : 0;
+  const grammarMinToday = isRoutineToday ? profile.dailyRoutineGrammarMin : 0;
+  const pronunciationSessionsCount = sessions.filter((s) => s.mode === 'pronunciation').length;
 
   const formatDuration = (sec: number) => {
     if (sec < 60) return `${sec}s`;
@@ -95,55 +110,55 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {activeTab === 'progress' ? 'My Progress & Memory' : 'Learning History'}
+            {activeTab === 'progress' ? 'Learning Dashboard' : 'Speaking Sessions History'}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {activeTab === 'progress'
-              ? 'Track your lessons completed, speaking streak, vocabulary learned, and grammar patterns to revise.'
-              : 'Review your past speaking conversations, session summaries, and transcripts.'}
+              ? 'Real-time progress synced to your personal account — lessons, grammar, vocabulary, pronunciation, and speaking streaks.'
+              : 'Review your past voice conversations, summaries, and spoken transcripts.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800/80 self-start sm:self-auto">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-800/80 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => onTabChange('progress')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               activeTab === 'progress'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            Progress
+            Dashboard
           </button>
           <button
             type="button"
             onClick={() => onTabChange('history')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
               activeTab === 'history'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
             <History className="w-3.5 h-3.5" />
-            History
+            Speaking Sessions
           </button>
         </div>
       </div>
 
       {activeTab === 'progress' ? (
         <div className="space-y-6">
-          {/* Next Recommended Lesson / Resume Learning Card */}
-          <div className="rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/35 border border-indigo-200/80 dark:border-indigo-900/60 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                Next Recommended Lesson · {levelMeta.shortLabel}
+          {/* Recommended Next Lesson / Today's Lesson Card */}
+          <div className="rounded-3xl bg-teal-50/75 dark:bg-teal-950/35 border border-teal-200/80 dark:border-teal-900/60 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-teal-800 dark:text-teal-300">
+                Recommended Next Lesson · {levelMeta.shortLabel}
               </p>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
                 Lesson {nextLesson.order}: {nextLesson.title}
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl">
+              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl leading-relaxed">
                 {nextLesson.conceptSummary}
               </p>
             </div>
@@ -151,53 +166,54 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenLearningPath}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-teal-300/80 dark:border-teal-800 bg-white dark:bg-[#111822] text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-slate-900 flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <BookOpen className="w-4 h-4" />
-                Full Roadmap
+                My Learning Path
               </button>
               <button
                 type="button"
                 onClick={() => onResumeLesson(nextLesson)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Play className="w-4 h-4 fill-current" />
-                Resume Learning
+                Start Today&apos;s Lesson
               </button>
             </div>
           </div>
 
           {/* 5-metric KPI grid */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Lessons Completed</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-indigo-600 dark:text-indigo-400 flex items-baseline gap-1">
-                {completedCount}
-                <span className="text-xs font-sans font-normal text-slate-500">/ {totalLessons}</span>
-              </p>
-            </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Learning Streak</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
+            <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Daily Streak</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-teal-700 dark:text-teal-400 flex items-baseline gap-1.5">
                 {profile.streakDays}
                 <span className="text-xs font-sans font-normal text-slate-500">days</span>
               </p>
             </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Speaking Time</p>
+            <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Completed Lessons</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1">
+                {completedCount}
+                <span className="text-xs font-sans font-normal text-slate-500">/ {totalLessons}</span>
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Speaking Sessions</p>
               <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
-                {profile.totalMinutes}
-                <span className="text-xs font-sans font-normal text-slate-500">min</span>
+                {profile.totalSessions}
+                <span className="text-xs font-sans font-normal text-slate-500">({profile.totalMinutes}m)</span>
               </p>
             </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Grammar Fixes</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
+            <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Grammar Progress</p>
+              <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
                 {profile.totalCorrectionsLearned}
+                <span className="text-xs font-sans font-normal text-slate-500">fixes</span>
               </p>
             </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 col-span-2 lg:col-span-1">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Vocabulary Learned</p>
+            <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5 col-span-2 lg:col-span-1">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Vocabulary Progress</p>
               <p className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white flex items-baseline gap-1.5">
                 {savedVocabCount}
                 <span className="text-xs font-sans font-normal text-slate-500">
@@ -207,20 +223,108 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
             </div>
           </div>
 
+          {/* Core Skill Areas Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={onOpenLearningPath}
+              className="text-left rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 hover:border-teal-500 p-5 flex flex-col justify-between gap-4 transition-colors"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-teal-700 dark:text-teal-400">
+                  <BookOpen className="w-4 h-4" />
+                  <span className="text-xs font-mono-num font-semibold">{lessonPct}%</span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">My Learning Path</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {completedCount} of {totalLessons} Level 0–5 lessons done
+                </p>
+              </div>
+              <div className="space-y-2">
+                <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                  <div style={{ width: `${lessonPct}%` }} className="h-full rounded-full bg-teal-600" />
+                </div>
+                <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                  Open roadmap <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateSection('grammar')}
+              className="text-left rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 hover:border-teal-500 p-5 flex flex-col justify-between gap-4 transition-colors"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-teal-700 dark:text-teal-400">
+                  <GraduationCap className="w-4 h-4" />
+                  <span className="text-xs font-mono-num font-semibold">{grammarMinToday}m today</span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Grammar Progress</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {profile.totalCorrectionsLearned} spoken grammar rules practiced
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                Practice grammar <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateSection('vocabulary')}
+              className="text-left rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 hover:border-teal-500 p-5 flex flex-col justify-between gap-4 transition-colors"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-teal-700 dark:text-teal-400">
+                  <BookMarked className="w-4 h-4" />
+                  <span className="text-xs font-mono-num font-semibold">{masteredVocabCount}/{savedVocabCount}</span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Vocabulary Progress</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Saved spoken words with Assamese meanings
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                Review deck <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateSection('pronunciation')}
+              className="text-left rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 hover:border-teal-500 p-5 flex flex-col justify-between gap-4 transition-colors"
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-teal-700 dark:text-teal-400">
+                  <AudioLines className="w-4 h-4" />
+                  <span className="text-xs font-mono-num font-semibold">{pronunciationMinToday}m today</span>
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Pronunciation Practice</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {pronunciationSessionsCount} vocal clarity sessions logged
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                Train clarity <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+          </div>
+
           {/* 7-Day Speaking Activity Bar Chart */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+          <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-6 space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
                   Last 7 Days Speaking Minutes
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Aim for 10–30 minutes of daily English practice
+                  Consistent 10–30 minute daily voice sessions build natural fluency
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-400">
                 <Flame className="w-4 h-4" />
-                <span>{profile.totalSessions} speaking sessions</span>
+                <span>{profile.totalSessions} total sessions</span>
               </div>
             </div>
 
@@ -237,7 +341,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                         style={{ height: `${pct}%` }}
                         className={`w-full rounded-t-lg transition-all ${
                           day.minutes > 0
-                            ? 'bg-gradient-to-t from-indigo-600 to-violet-500'
+                            ? 'bg-gradient-to-t from-teal-700 to-teal-500'
                             : 'bg-slate-200 dark:bg-slate-800'
                         }`}
                       />
@@ -252,20 +356,20 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
           </div>
 
           {/* Common Grammar Mistakes & Revision Memory */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+          <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Common Mistakes &amp; Revision Topics
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Common Mistakes &amp; Personal Revision Memory
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  SpeakUp AI remembers mistakes from your conversations and weaves them into your future lessons.
+                  SpeakUp AI remembers recurring speaking mistakes and weaves them gently into your future conversations.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onStartSpeaking}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Mic className="w-3.5 h-3.5" />
                 Practice Speaking
@@ -277,7 +381,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
                 {profile.commonMistakes.map((mistake, idx) => (
                   <div
                     key={idx}
-                    className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
+                    className="rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-800 px-4 py-3 text-sm text-slate-700 dark:text-slate-200"
                   >
                     {mistake}
                   </div>
@@ -291,9 +395,9 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
           </div>
 
           {/* Current Level Card */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <p className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+              <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
                 Current English Level
               </p>
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
@@ -307,17 +411,17 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenAssessment}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
-                Re-Assess Level
+                Re-Assess by Voice
               </button>
               <button
                 type="button"
                 onClick={onStartSpeaking}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Mic className="w-4 h-4" />
-                Practice Now
+                Speak Now
               </button>
             </div>
           </div>
@@ -325,20 +429,20 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
       ) : (
         <div className="space-y-4">
           {sessions.length === 0 ? (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+            <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-10 text-center space-y-3">
               <p className="text-base font-semibold text-slate-900 dark:text-white">
-                No completed sessions yet
+                No completed speaking sessions yet
               </p>
               <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Start a voice conversation in the AI Speaking Room and press End &amp; Save when finished—SpeakUp AI will save a summary and transcript here.
+                Start a voice conversation in the AI Speaking Room and press End &amp; Save when finished — SpeakUp AI will save a summary and transcript here.
               </p>
               <button
                 type="button"
                 onClick={onStartSpeaking}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
               >
                 <Mic className="w-4 h-4" />
-                Start First Conversation
+                Start First Voice Session
               </button>
             </div>
           ) : (
@@ -347,12 +451,12 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
               return (
                 <article
                   key={s.id}
-                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3"
+                  className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-5 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="capitalize font-medium text-indigo-600 dark:text-indigo-400">
+                        <span className="capitalize font-semibold text-teal-700 dark:text-teal-400">
                           {s.mode}
                         </span>
                         <span aria-hidden="true">·</span>
@@ -408,7 +512,7 @@ export const ProgressHistoryView: React.FC<ProgressHistoryViewProps> = ({
 
                   {isOpen && s.transcriptPreview && (
                     <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-                      <pre className="whitespace-pre-wrap font-sans text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-800/40 rounded-xl p-4 max-h-64 overflow-y-auto">
+                      <pre className="whitespace-pre-wrap font-sans text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-900/50 rounded-xl p-4 max-h-64 overflow-y-auto">
                         {s.transcriptPreview}
                       </pre>
                     </div>

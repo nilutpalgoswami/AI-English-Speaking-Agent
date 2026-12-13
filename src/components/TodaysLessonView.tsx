@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Loader2,
   Mic,
-  Send,
   Square,
   Volume2,
 } from 'lucide-react';
@@ -51,9 +50,9 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
 }) => {
   const [chat, setChat] = useState<LessonChatItem[]>([]);
   const [stepNumber, setStepNumber] = useState(1);
-  const [answerInput, setAnswerInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [readyToComplete, setReadyToComplete] = useState(false);
   const [completedNow, setCompletedNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,11 +63,14 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const lessonScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevChatLenRef = useRef<number>(1);
 
   const isAlreadyCompleted = (profile.completedLessons || []).includes(lesson.id);
   const nextLessonInSequence = LESSON_CURRICULUM.find((l) => l.order === lesson.order + 1);
 
-  // Initialize lesson immediately with structured Steps 1-4 (zero wait!)
+  // Initialize lesson immediately with structured Steps 1-4
   useEffect(() => {
     setCompletedNow(false);
     setReadyToComplete(false);
@@ -76,12 +78,13 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
     setError(null);
     setAudioNote(null);
     setMistakesFound([]);
+    prevChatLenRef.current = 1;
     setChat([
       {
         id: `intro_${lesson.id}`,
         role: 'teacher',
         stepNumber: 4,
-        stepLabel: 'Step 1–4: Learn & Try',
+        stepLabel: 'Step 1–4: Learn & Speak',
         english: `Today we will learn: ${lesson.title}. ${lesson.conceptSummary}`,
         assamese: lesson.assameseIntro,
         assameseScript: lesson.assameseScriptIntro,
@@ -91,9 +94,18 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
     ]);
 
     return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, [lesson]);
+
+  // Internal container scroll ONLY when new turns are added (never scrolls window on mount)
+  useEffect(() => {
+    if (chat.length > prevChatLenRef.current && lessonScrollRef.current) {
+      lessonScrollRef.current.scrollTop = lessonScrollRef.current.scrollHeight;
+    }
+    prevChatLenRef.current = chat.length;
+  }, [chat]);
 
   const handlePlayEnglish = async (key: string, text: string, slow: boolean) => {
     setPlayingKey(key);
@@ -125,12 +137,11 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
     setPlayingKey(null);
   };
 
-  const submitStudentAnswer = async (spokenOrTyped: string) => {
-    const clean = spokenOrTyped.trim();
+  const submitSpokenAnswer = async (spokenTranscript: string) => {
+    const clean = spokenTranscript.trim();
     if (!clean || loading) return;
 
     setError(null);
-    setAnswerInput('');
     setLoading(true);
 
     const studentEntry: LessonChatItem = {
@@ -144,8 +155,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
     try {
       const data = await safeApiFetch<LessonTurnResponse>('/api/lesson/turn', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           lessonTitle: lesson.title,
           lessonConcept: lesson.conceptSummary,
           level: lesson.level,
@@ -155,7 +165,8 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
             role: item.role === 'teacher' ? 'ai' : 'user',
             text: item.english,
           })),
-        }),
+        },
+        timeoutMs: 30000,
       });
 
       if (data.correction?.hasMistake && data.correction.mistakeCategory) {
@@ -180,7 +191,6 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
         setReadyToComplete(true);
       }
 
-      // Speak the teacher's English response aloud automatically at beginner-friendly speed
       try {
         await speakTextWithTTS(data.englishSpoken, {
           voiceName: profile.preferredVoice,
@@ -192,7 +202,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
         // Text remains visible even if audio autoplay is restricted
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not evaluate your answer.');
+      setError(err instanceof Error ? err.message : 'Could not evaluate your spoken answer.');
     } finally {
       setLoading(false);
     }
@@ -201,6 +211,10 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
   const handleToggleRecord = async () => {
     if (isRecording) {
       setIsRecording(false);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         recorderRef.current.stop();
       }
@@ -208,6 +222,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
     }
 
     setError(null);
+    setRecordSeconds(0);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -222,7 +237,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 400) {
-          setError('Recording was too short. Try speaking your answer clearly.');
+          setError('Recording was too short. Speak your answer clearly into the microphone.');
           return;
         }
         setLoading(true);
@@ -230,14 +245,14 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
           const audioBase64 = await blobToBase64(blob);
           const tr = await safeApiFetch<{ transcript?: string }>('/api/transcribe', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64, mimeType }),
+            body: { audioBase64, mimeType },
+            timeoutMs: 25000,
           });
           setLoading(false);
           if (tr.transcript?.trim()) {
-            await submitStudentAnswer(tr.transcript.trim());
+            await submitSpokenAnswer(tr.transcript.trim());
           } else {
-            setError('Could not catch your voice clearly. Please speak again or type below.');
+            setError('Could not catch your voice clearly. Please tap Speak Answer and try again.');
           }
         } catch (err) {
           setLoading(false);
@@ -248,8 +263,11 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
       recorder.start();
       recorderRef.current = recorder;
       setIsRecording(true);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
     } catch {
-      setError('Microphone permission is needed to speak your answer, or you can type below.');
+      setError('Microphone permission is needed to speak your lesson answer. Allow mic access and try again.');
     }
   };
 
@@ -263,35 +281,35 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             Today&apos;s Lesson · Lesson {lesson.order} of {LESSON_CURRICULUM.length} · Step {stepNumber}/10
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
             {lesson.title}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Target: {lesson.targetStructure} · ~{lesson.estimatedMinutes} min
+            Target: {lesson.targetStructure} · ~{lesson.estimatedMinutes} min · Voice-only practice
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => onPracticeInSpeakingRoom(lesson)}
-          className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-400 flex items-center gap-2 transition-colors whitespace-nowrap self-start sm:self-auto"
+          className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 flex items-center gap-2 transition-colors whitespace-nowrap self-start sm:self-auto"
         >
-          <Mic className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+          <Mic className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
           Open in Live Voice Room
         </button>
       </div>
 
       {/* 3 Simple Reference Examples with Slow + Normal Audio */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+      <section className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              3 Simple Examples
+              3 Clear Spoken Examples
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {lesson.assameseScriptIntro} ({lesson.assameseIntro})
             </p>
           </div>
@@ -300,7 +318,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
             onClick={() =>
               void handlePlayAssamese('intro_as', lesson.assameseScriptIntro, lesson.assameseIntro)
             }
-            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-medium flex items-center gap-1.5 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-colors whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors whitespace-nowrap"
           >
             <Volume2 className="w-3.5 h-3.5" />
             {playingKey === 'intro_as' ? 'Speaking Assamese...' : 'Hear Assamese Guide'}
@@ -311,7 +329,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
           {lesson.examples.map((ex, idx) => (
             <div
               key={idx}
-              className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col justify-between gap-3"
+              className="rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col justify-between gap-3"
             >
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -328,7 +346,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handlePlayEnglish(`slow_${idx}`, ex.english, true)}
-                  className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1"
                 >
                   <Volume2 className="w-3.5 h-3.5" />
                   {playingKey === `slow_${idx}` ? 'Playing...' : 'Slow (0.8x)'}
@@ -353,38 +371,38 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
         )}
       </section>
 
-      {/* Interactive 10-Step Guided Teacher Conversation */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      {/* Interactive 10-Step Guided Voice Practice */}
+      <section className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200/90 dark:border-slate-800 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Interactive Practice with Your AI Teacher
+              Voice Practice with Your AI Teacher
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Speak or type in English, Assamese, or Anglo-Assamese — your teacher guides every step
+              Speak aloud in English, Assamese, or Anglo-Assamese — your teacher responds and guides every step
             </p>
           </div>
           {(isAlreadyCompleted || completedNow) && (
-            <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+            <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
               <CheckCircle2 className="w-4 h-4" />
               Completed
             </span>
           )}
         </div>
 
-        <div className="p-5 space-y-4 max-h-[460px] overflow-y-auto">
+        <div ref={lessonScrollRef} className="p-5 space-y-4 max-h-[460px] overflow-y-auto">
           {chat.map((item) => (
             <div key={item.id} className="space-y-2.5">
               <div className={`flex flex-col ${item.role === 'student' ? 'items-end' : 'items-start'}`}>
                 <div
                   className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed space-y-2 ${
                     item.role === 'student'
-                      ? 'bg-indigo-600 text-white rounded-br-md'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-bl-md'
+                      ? 'bg-teal-700 dark:bg-teal-600 text-white rounded-br-md'
+                      : 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-slate-100 rounded-bl-md'
                   }`}
                 >
                   {item.stepLabel && (
-                    <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
                       {item.stepLabel}
                     </p>
                   )}
@@ -398,8 +416,8 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
                   )}
 
                   {item.practiceQuestion && (
-                    <p className="pt-1 font-semibold text-indigo-700 dark:text-indigo-300">
-                      Your turn: {item.practiceQuestion}
+                    <p className="pt-1 font-semibold text-teal-800 dark:text-teal-300">
+                      Speak aloud: {item.practiceQuestion}
                     </p>
                   )}
                 </div>
@@ -409,7 +427,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handlePlayEnglish(`s_${item.id}`, item.english, true)}
-                      className="font-medium text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                      className="font-semibold text-teal-700 dark:text-teal-400 hover:underline flex items-center gap-1"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       Slow English
@@ -431,7 +449,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
                             item.assamese || ''
                           )
                         }
-                        className="font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                        className="font-medium text-sky-700 dark:text-sky-400 hover:underline"
                       >
                         Hear Assamese
                       </button>
@@ -441,9 +459,9 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
               </div>
 
               {item.correction?.hasMistake && (
-                <div className="rounded-xl bg-indigo-50/75 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/70 p-4 space-y-1.5 text-xs">
-                  <p className="font-semibold text-indigo-800 dark:text-indigo-300">
-                    Correct English Sentence
+                <div className="rounded-xl bg-teal-50/70 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-900/70 p-4 space-y-1.5 text-xs">
+                  <p className="font-semibold text-teal-800 dark:text-teal-300">
+                    Natural English Sentence
                   </p>
                   <p className="text-sm font-bold text-slate-900 dark:text-white">
                     “{item.correction.corrected}”
@@ -455,8 +473,8 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
                     </p>
                   )}
                   {item.correction.shouldRepeat && (
-                    <p className="font-medium text-indigo-700 dark:text-indigo-300">
-                      Please try saying “{item.correction.corrected}” out loud now!
+                    <p className="font-medium text-teal-800 dark:text-teal-300">
+                      Tap the microphone below and repeat “{item.correction.corrected}” aloud!
                     </p>
                   )}
                 </div>
@@ -472,63 +490,65 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
           </div>
         )}
 
-        {/* Speak or Type Answer Bar */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submitStudentAnswer(answerInput);
-          }}
-          className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center gap-2"
-        >
+        {/* 100% Voice-Only Answer Bar (Zero Text Input!) */}
+        <div className="p-4 sm:p-5 border-t border-slate-200/90 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/40 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="text-center sm:text-left">
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {loading
+                ? 'Your teacher is listening and preparing feedback...'
+                : isRecording
+                  ? `Recording your spoken answer · ${recordSeconds}s`
+                  : 'Speak your answer aloud (English, Assamese, or Anglo-Assamese)'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              {isRecording
+                ? 'Tap Stop & Check when you finish your sentence.'
+                : 'No typing needed — tap the microphone and speak naturally.'}
+            </p>
+          </div>
+
           <button
             type="button"
             disabled={loading}
             onClick={() => void handleToggleRecord()}
-            aria-label={isRecording ? 'Stop speaking' : 'Speak your answer'}
-            className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-white transition-colors shrink-0 ${
+            className={`min-h-[48px] px-6 py-2.5 rounded-2xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-55 ${
               isRecording
                 ? 'bg-rose-600 hover:bg-rose-700'
-                : 'bg-indigo-600 hover:bg-indigo-700'
+                : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
             }`}
           >
-            {isRecording ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-5 h-5" />}
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Checking...
+              </>
+            ) : isRecording ? (
+              <>
+                <Square className="w-4 h-4 fill-current" />
+                Stop &amp; Check ({recordSeconds}s)
+              </>
+            ) : (
+              <>
+                <Mic className="w-4 h-4" />
+                Speak Your Answer
+              </>
+            )}
           </button>
-
-          <input
-            type="text"
-            value={answerInput}
-            onChange={(e) => setAnswerInput(e.target.value)}
-            placeholder={
-              isRecording
-                ? 'Listening... tap the red button when you finish speaking'
-                : 'Speak with mic or type your answer (English / Assamese)...'
-            }
-            className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-
-          <button
-            type="submit"
-            disabled={loading || !answerInput.trim()}
-            aria-label="Submit answer"
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white disabled:opacity-45 flex items-center justify-center transition-colors shrink-0"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          </button>
-        </form>
+        </div>
       </section>
 
       {/* Complete Lesson & Move to Next Lesson */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-5">
         <div className="space-y-0.5">
           <p className="text-sm font-semibold text-slate-900 dark:text-white">
             {completedNow || isAlreadyCompleted
               ? 'Great job! This lesson is saved in your progress.'
               : readyToComplete
                 ? 'You understood this concept! Ready to mark complete?'
-                : 'Answer at least one practice question above before advancing.'}
+                : 'Practice speaking at least one answer above before advancing.'}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            SpeakUp AI remembers your completed lessons and resumes here next time.
+            SpeakUp AI saves your completed lessons to your account automatically.
           </p>
         </div>
 
@@ -547,7 +567,7 @@ export const TodaysLessonView: React.FC<TodaysLessonViewProps> = ({
             <button
               type="button"
               onClick={() => onSelectLesson(nextLessonInSequence)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
             >
               Next: {nextLessonInSequence.shortTitle}
               <ArrowRight className="w-4 h-4" />

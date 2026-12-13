@@ -51,14 +51,14 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
   return (
     <div className="space-y-8 pb-8 max-w-5xl">
       {/* Header + Current English Level + Resume Learning Hero */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+      <section className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-6 sm:p-8 space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
               My Learning Path · {currentLevelMeta.label}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              From Zero Grammar to Confident English
+              From Zero Grammar to Fluent English
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
               {currentLevelMeta.description}
@@ -73,16 +73,16 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
           <button
             type="button"
             onClick={onOpenAssessment}
-            className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap self-start"
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-500/60 transition-colors whitespace-nowrap self-start"
           >
-            Check My Level
+            Voice Level Check
           </button>
         </div>
 
         {/* Resume Learning Action Card */}
-        <div className="rounded-xl bg-indigo-50/75 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="rounded-2xl bg-teal-50/75 dark:bg-teal-950/35 border border-teal-200/80 dark:border-teal-900/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+            <p className="text-xs font-semibold text-teal-800 dark:text-teal-300">
               Next Recommended Lesson · Lesson {nextLesson.order} of {LESSON_CURRICULUM.length}
             </p>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
@@ -95,7 +95,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
           <button
             type="button"
             onClick={() => onStartLesson(nextLesson)}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
             Resume Learning
@@ -104,17 +104,17 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
       </section>
 
       {/* Daily Personal English Practice (30-min structured routine) */}
-      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+      <section className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800/90 p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               Daily Personal English Routine
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              30 minutes a day across 5 balanced habits — tap any block to practice now
+              30 minutes a day across 5 balanced habits — tap any block to practice by voice
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+          <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
             <Flame className="w-4 h-4" />
             <span className="font-mono-num">{totalRoutineMinutes} / 30 min today</span>
           </div>
@@ -130,7 +130,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 key={block.id}
                 type="button"
                 onClick={() => onNavigateSection(block.section)}
-                className="text-left rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 p-4 flex flex-col justify-between gap-3 transition-colors"
+                className="text-left rounded-2xl border border-slate-200/90 dark:border-slate-800 hover:border-teal-500 dark:hover:border-teal-500 bg-slate-50/70 dark:bg-slate-900/40 p-4 flex flex-col justify-between gap-3 transition-colors"
               >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -149,11 +149,11 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   </p>
                 </div>
 
-                <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                   <div
                     style={{ width: `${pct}%` }}
                     className={`h-full rounded-full transition-all ${
-                      complete ? 'bg-emerald-500' : 'bg-indigo-600'
+                      complete ? 'bg-emerald-500' : 'bg-teal-600'
                     }`}
                   />
                 </div>
@@ -163,15 +163,15 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
         </div>
       </section>
 
-      {/* Level 0 to Level 4 Sequential Curriculum */}
+      {/* Level 0 to Level 5 Sequential Curriculum */}
       <section className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Structured Curriculum (Level 0 → Level 4)
+              Structured Curriculum (Level 0 → Level 5)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {completedSet.size} of {LESSON_CURRICULUM.length} lessons completed · Step-by-step progression
+              {completedSet.size} of {LESSON_CURRICULUM.length} lessons completed · Step-by-step progression from absolute beginner to fluent professional
             </p>
           </div>
         </div>
@@ -185,16 +185,16 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             return (
               <div
                 key={lvl.id}
-                className={`rounded-2xl bg-white dark:bg-slate-900 border overflow-hidden ${
+                className={`rounded-3xl bg-white dark:bg-[#111822] border overflow-hidden ${
                   isActiveLevel
-                    ? 'border-indigo-500/80 dark:border-indigo-500/70'
-                    : 'border-slate-200 dark:border-slate-800'
+                    ? 'border-teal-600/80 dark:border-teal-500/70'
+                    : 'border-slate-200/90 dark:border-slate-800/90'
                 }`}
               >
-                <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/30">
+                <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/40">
                   <div>
                     <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                      <span className="font-semibold text-teal-700 dark:text-teal-400">
                         {lvl.badge}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -211,25 +211,25 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectLevel(lvl.id)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-400 transition-colors whitespace-nowrap"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-teal-500 transition-colors whitespace-nowrap"
                     >
                       Set as Active Level
                     </button>
                   ) : (
-                    <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                    <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">
                       Current Level
                     </span>
                   )}
                 </div>
 
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {lessons.map((lesson) => {
                     const isDone = completedSet.has(lesson.id);
                     const isNext = lesson.id === nextLesson.id;
                     return (
                       <div
                         key={lesson.id}
-                        className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                        className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
                       >
                         <div className="flex items-start gap-3 min-w-0">
                           {isDone ? (
@@ -238,7 +238,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                             <Circle
                               className={`w-5 h-5 shrink-0 mt-0.5 ${
                                 isNext
-                                  ? 'text-indigo-600 dark:text-indigo-400'
+                                  ? 'text-teal-600 dark:text-teal-400'
                                   : 'text-slate-300 dark:text-slate-600'
                               }`}
                             />
@@ -261,10 +261,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onStartLesson(lesson)}
-                          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                          className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                             isNext
-                              ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                              : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                              ? 'bg-teal-700 hover:bg-teal-800 text-white'
+                              : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] text-slate-700 dark:text-slate-200 hover:border-teal-500'
                           }`}
                         >
                           <BookOpen className="w-3.5 h-3.5" />

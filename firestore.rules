@@ -34,7 +34,7 @@ service cloud.firestore {
 
     function isValidLevel(val) {
       return val is string && val in [
-        'level0', 'level1', 'level2', 'level3', 'level4',
+        'level0', 'level1', 'level2', 'level3', 'level4', 'level5',
         'beginner', 'intermediate', 'advanced', 'professional'
       ];
     }

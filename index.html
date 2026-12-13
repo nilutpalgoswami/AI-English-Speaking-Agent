@@ -3,21 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>SpeakUp AI — Your Personal AI English Speaking Partner</title>
+    <title>SpeakUp AI — Your Personal AI English Speaking Coach</title>
     <meta
       name="description"
-      content="Your personal AI English speaking partner for continuous natural voice conversations, gentle grammar coaching, Anglo-Assamese understanding, and daily fluency practice."
+      content="Voice-first AI English speaking coach for Assamese and global learners. Continuous natural voice conversations, gentle grammar coaching, and Level 0 to Level 5 fluency progression."
     />
-    <meta property="og:title" content="SpeakUp AI — Your Personal AI English Speaking Partner" />
+    <meta property="og:title" content="SpeakUp AI — Your Personal AI English Speaking Coach" />
     <meta
       property="og:description"
-      content="Practice spoken English naturally with live AI voice conversations, gentle grammar corrections, Anglo-Assamese understanding, and daily fluency challenges."
+      content="Practice spoken English naturally with continuous voice-only AI conversations, gentle corrections, Assamese explanations, and Level 0–5 curriculum."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- PWA & Mobile Native Meta -->
-    <meta name="theme-color" content="#4F46E5" />
+    <meta name="theme-color" content="#0F766E" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -41,11 +41,14 @@
           if (saved === 'dark' || (!saved && prefersDark)) {
             document.documentElement.classList.add('dark');
           }
+          if ('scrollRestoration' in window.history) {
+            window.history.scrollRestoration = 'manual';
+          }
         } catch (e) {}
       })();
     </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 dark:bg-[#0B0F1A] dark:text-slate-100 antialiased selection:bg-indigo-600/20 selection:text-indigo-700 dark:selection:text-indigo-300">
+  <body class="bg-[#F7F9FB] text-slate-900 dark:bg-[#0B1117] dark:text-slate-100 antialiased selection:bg-teal-600/20 selection:text-teal-800 dark:selection:text-teal-300">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

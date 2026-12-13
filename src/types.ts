@@ -3,7 +3,8 @@ export type LearningLevel =
   | 'level1'
   | 'level2'
   | 'level3'
-  | 'level4';
+  | 'level4'
+  | 'level5';
 
 export type LegacyOrNewLevel =
   | LearningLevel
@@ -47,6 +48,7 @@ export interface EnglishCorrection {
   assameseTip?: string;
   assameseScript?: string;
   mistakeCategory?: string;
+  coachDimension?: string;
   shouldRepeat: boolean;
 }
 
@@ -212,6 +214,7 @@ export interface DailyChallengeData {
 
 export interface DailyChallengeEvaluation {
   fluencyScore: number;
+  heardTranscript?: string;
   clarityNote: string;
   strengths: string[];
   improvedVersion: string;
@@ -221,6 +224,7 @@ export interface DailyChallengeEvaluation {
 
 export interface LevelAssessmentResult {
   recommendedLevel: LearningLevel;
+  heardTranscript?: string;
   confidenceSummary: string;
   strengths: string[];
   focusAreas: string[];
@@ -250,6 +254,7 @@ export interface ServerHealthInfo {
   hasApiKey: boolean;
   runtime: 'node' | 'vercel';
   assameseTtsMode: 'gemini-multilingual' | 'browser-fallback';
+  adminMessage?: string;
 }
 
 export function normalizeLevel(level?: string | null): LearningLevel {
@@ -266,8 +271,10 @@ export function normalizeLevel(level?: string | null): LearningLevel {
       return 'level3';
     case 'level4':
     case 'advanced':
-    case 'professional':
       return 'level4';
+    case 'level5':
+    case 'professional':
+      return 'level5';
     default:
       return 'level0';
   }

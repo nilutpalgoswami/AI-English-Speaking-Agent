@@ -21,8 +21,6 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
   const [practiceTab, setPracticeTab] = useState<'words' | 'sentences'>('words');
   const [selectedWordId, setSelectedWordId] = useState(PRONUNCIATION_WORDS[0].id);
   const [selectedDrillId, setSelectedDrillId] = useState(PRONUNCIATION_DRILLS[0].id);
-  const [customSentence, setCustomSentence] = useState('');
-  const [useCustom, setUseCustom] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [playingMode, setPlayingMode] = useState<'slow' | 'normal' | null>(null);
@@ -38,19 +36,8 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
   const currentDrill =
     PRONUNCIATION_DRILLS.find((d) => d.id === selectedDrillId) || PRONUNCIATION_DRILLS[0];
 
-  const targetText =
-    practiceTab === 'words'
-      ? currentWord.word
-      : useCustom && customSentence.trim()
-        ? customSentence.trim()
-        : currentDrill.sentence;
-
-  const targetTip =
-    practiceTab === 'words'
-      ? currentWord.tip
-      : useCustom
-        ? 'Speak slowly and finish each word cleanly.'
-        : currentDrill.tip;
+  const targetText = practiceTab === 'words' ? currentWord.word : currentDrill.sentence;
+  const targetTip = practiceTab === 'words' ? currentWord.tip : currentDrill.tip;
 
   useEffect(() => {
     return () => {
@@ -145,11 +132,11 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
     <div className="space-y-6 pb-8 max-w-5xl">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Pronunciation Practice
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Pronunciation Coach
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Hear Slow (0.8x) and Normal (1.0x) pronunciation, record your own voice, and get real AI audio analysis.
+            Listen at Slow (0.8x) or Normal (1.0x), speak aloud, and receive genuine AI audio feedback.
           </p>
         </div>
 
@@ -163,7 +150,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               practiceTab === 'words'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
@@ -178,7 +165,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
             }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               practiceTab === 'sentences'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
@@ -188,57 +175,54 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Word or Sentence List */}
+        {/* Left: Curated Word or Sentence List (Voice-Only — Zero Typing Input) */}
         <div className="lg:col-span-5 space-y-2.5">
-          {practiceTab === 'words' ? (
-            PRONUNCIATION_WORDS.map((item) => {
-              const active = item.id === selectedWordId;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedWordId(item.id);
-                    setFeedback(null);
-                  }}
-                  className={`w-full text-left rounded-2xl p-4 border transition-colors ${
-                    active
-                      ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span>{getLevelBadge(item.level)}</span>
-                    <span className="font-mono-num">{item.phonetic}</span>
-                  </div>
-                  <p className="text-base font-bold text-slate-900 dark:text-white mt-1">
-                    {item.word}
-                  </p>
-                  {profile.assameseHelp && (
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Assamese: {item.assameseMeaning}
+          {practiceTab === 'words'
+            ? PRONUNCIATION_WORDS.map((item) => {
+                const active = item.id === selectedWordId;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedWordId(item.id);
+                      setFeedback(null);
+                    }}
+                    className={`w-full text-left rounded-2xl p-4 border transition-colors ${
+                      active
+                        ? 'bg-teal-50/75 dark:bg-teal-950/40 border-teal-600 dark:border-teal-500'
+                        : 'bg-white dark:bg-[#111822] border-slate-200/90 dark:border-slate-800 hover:border-teal-400 dark:hover:border-teal-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span>{getLevelBadge(item.level)}</span>
+                      <span className="font-mono-num">{item.phonetic}</span>
+                    </div>
+                    <p className="text-base font-bold text-slate-900 dark:text-white mt-1">
+                      {item.word}
                     </p>
-                  )}
-                </button>
-              );
-            })
-          ) : (
-            <>
-              {PRONUNCIATION_DRILLS.map((drill) => {
-                const active = !useCustom && drill.id === selectedDrillId;
+                    {profile.assameseHelp && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Assamese: {item.assameseMeaning}
+                      </p>
+                    )}
+                  </button>
+                );
+              })
+            : PRONUNCIATION_DRILLS.map((drill) => {
+                const active = drill.id === selectedDrillId;
                 return (
                   <button
                     key={drill.id}
                     type="button"
                     onClick={() => {
-                      setUseCustom(false);
                       setSelectedDrillId(drill.id);
                       setFeedback(null);
                     }}
                     className={`w-full text-left rounded-2xl p-4 border transition-colors ${
                       active
-                        ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700'
+                        ? 'bg-teal-50/75 dark:bg-teal-950/40 border-teal-600 dark:border-teal-500'
+                        : 'bg-white dark:bg-[#111822] border-slate-200/90 dark:border-slate-800 hover:border-teal-400 dark:hover:border-teal-700'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -251,36 +235,16 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                   </button>
                 );
               })}
-
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-2">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Practice your own word or sentence
-                </label>
-                <input
-                  type="text"
-                  value={customSentence}
-                  onChange={(e) => {
-                    setCustomSentence(e.target.value);
-                    setUseCustom(Boolean(e.target.value.trim()));
-                  }}
-                  placeholder="Type any tricky word or sentence to practice..."
-                  className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </>
-          )}
         </div>
 
         {/* Right: Active Studio Card */}
         <div className="lg:col-span-7 space-y-5">
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6">
+          <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-6 sm:p-8 space-y-6">
             <div className="space-y-2">
-              <p className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+              <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
                 {practiceTab === 'words'
                   ? `Word Practice · ${currentWord.phonetic}`
-                  : useCustom
-                    ? 'Custom Sentence'
-                    : currentDrill.focus}
+                  : currentDrill.focus}
               </p>
               <p className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white leading-snug">
                 “{targetText}”
@@ -302,7 +266,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                 disabled={playingMode !== null}
                 className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 transition-colors whitespace-nowrap"
               >
-                <Volume2 className={`w-4 h-4 text-indigo-600 dark:text-indigo-400 ${playingMode === 'slow' ? 'animate-pulse' : ''}`} />
+                <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                 {playingMode === 'slow' ? 'Playing Slow...' : 'Slow (0.8x)'}
               </button>
 
@@ -312,7 +276,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                 disabled={playingMode !== null}
                 className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 transition-colors whitespace-nowrap"
               >
-                <Volume2 className={`w-4 h-4 text-indigo-600 dark:text-indigo-400 ${playingMode === 'normal' ? 'animate-pulse' : ''}`} />
+                <Volume2 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                 {playingMode === 'normal' ? 'Playing Normal...' : 'Normal (1.0x)'}
               </button>
 
@@ -323,7 +287,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                 className={`min-h-[44px] px-5 py-2 rounded-xl text-sm font-semibold text-white flex items-center gap-2 transition-colors whitespace-nowrap ${
                   isRecording
                     ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-indigo-600 hover:bg-indigo-700'
+                    : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
                 }`}
               >
                 {analyzing ? (
@@ -346,7 +310,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
             </div>
 
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              SpeakUp AI listens directly to your recorded audio clip to transcribe what was heard and give practical pronunciation advice.
+              SpeakUp AI listens directly to your recorded audio clip to transcribe what was heard and give honest articulation coaching.
             </p>
 
             {error && (
@@ -357,8 +321,8 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
           </div>
 
           {feedback && (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-              <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="rounded-3xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-6 space-y-5">
+              <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200/90 dark:border-slate-800">
                 <div>
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     What SpeakUp AI heard from your recording
@@ -368,7 +332,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <span className="text-3xl font-bold font-mono-num text-indigo-600 dark:text-indigo-400">
+                  <span className="text-3xl font-bold font-mono-num text-teal-700 dark:text-teal-400">
                     {feedback.clarityScore}%
                   </span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400">
@@ -401,12 +365,12 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                     {feedback.focusWords.map((fw, idx) => (
                       <div
                         key={idx}
-                        className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-3.5"
+                        className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-3.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-sm font-semibold text-slate-900 dark:text-white">
                             {fw.word}{' '}
-                            <span className="font-mono-num font-normal text-xs text-indigo-600 dark:text-indigo-400">
+                            <span className="font-mono-num font-normal text-xs text-teal-700 dark:text-teal-400">
                               {fw.phonetic}
                             </span>
                           </span>
@@ -418,7 +382,7 @@ export const PronunciationView: React.FC<PronunciationViewProps> = ({
                 </div>
               )}
 
-              <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
                 <Check className="w-4 h-4" />
                 {feedback.encouragement}
               </p>

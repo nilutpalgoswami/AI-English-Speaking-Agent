@@ -20,7 +20,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
     let rafId = 0;
     let phase = 0;
     const barCount = 36;
-    const barHeights = new Float32Array(barCount).fill(0.12);
+    const barHeights = new Float32Array(barCount).fill(0.08);
 
     const draw = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -39,11 +39,11 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
       ctx.clearRect(0, 0, w, h);
 
       const isDark = document.documentElement.classList.contains('dark');
-      const liveAmp = muted && status === 'listening' ? 0.04 : Math.min(1, levelRef.current);
+      const liveAmp = muted && status === 'listening' ? 0 : Math.min(1, Math.max(0, levelRef.current));
 
-      phase += reducedMotion ? 0.01 : status === 'speaking' ? 0.12 : status === 'thinking' ? 0.09 : 0.06;
+      phase += reducedMotion ? 0.01 : status === 'speaking' ? 0.11 : status === 'thinking' ? 0.08 : 0.05;
 
-      const gap = w / (barCount * 1.85);
+      const gap = w / (barCount * 1.9);
       const barWidth = Math.max(2 * dpr, (w - gap * (barCount - 1)) / barCount);
       const totalWidth = barCount * barWidth + (barCount - 1) * gap;
       const startX = (w - totalWidth) / 2;
@@ -51,19 +51,19 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
 
       const grad = ctx.createLinearGradient(startX, 0, startX + totalWidth, 0);
       if (status === 'speaking') {
-        grad.addColorStop(0, '#6366F1');
-        grad.addColorStop(0.5, '#7C3AED');
-        grad.addColorStop(1, '#3B82F6');
+        grad.addColorStop(0, isDark ? '#2DD4BF' : '#0F766E');
+        grad.addColorStop(0.5, isDark ? '#38BDF8' : '#0284C7');
+        grad.addColorStop(1, isDark ? '#2DD4BF' : '#0D9488');
       } else if (status === 'listening' && !muted) {
-        grad.addColorStop(0, '#4F46E5');
-        grad.addColorStop(0.5, '#6366F1');
-        grad.addColorStop(1, '#8B5CF6');
+        grad.addColorStop(0, isDark ? '#14B8A6' : '#0F766E');
+        grad.addColorStop(0.5, isDark ? '#2DD4BF' : '#0D9488');
+        grad.addColorStop(1, isDark ? '#14B8A6' : '#0F766E');
       } else if (status === 'thinking' || status === 'connecting') {
-        grad.addColorStop(0, '#818CF8');
-        grad.addColorStop(1, '#A78BFA');
+        grad.addColorStop(0, isDark ? '#5EEAD4' : '#0D9488');
+        grad.addColorStop(1, isDark ? '#38BDF8' : '#0284C7');
       } else {
-        grad.addColorStop(0, isDark ? 'rgba(148,163,184,0.32)' : 'rgba(100,116,139,0.28)');
-        grad.addColorStop(1, isDark ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.22)');
+        grad.addColorStop(0, isDark ? 'rgba(148,163,184,0.28)' : 'rgba(100,116,139,0.25)');
+        grad.addColorStop(1, isDark ? 'rgba(148,163,184,0.2)' : 'rgba(100,116,139,0.2)');
       }
 
       ctx.fillStyle = grad;
@@ -72,25 +72,26 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
         const norm = Math.abs((i / (barCount - 1)) * 2 - 1);
         const envelope = Math.cos(norm * Math.PI * 0.5);
 
-        let target = 0.09;
+        let target = 0.08;
         if (status === 'listening' && !muted) {
-          const wave = Math.sin(phase * 1.6 + i * 0.48) * 0.5 + 0.5;
-          target = 0.1 + envelope * (0.15 + liveAmp * 0.85 * (0.45 + 0.55 * wave));
+          // Real acoustic amplitude drives the bars; calm baseline when room is quiet
+          const ripple = Math.sin(phase * 1.5 + i * 0.45) * 0.5 + 0.5;
+          target = 0.08 + envelope * (0.06 + liveAmp * 0.88 * (0.45 + 0.55 * ripple));
         } else if (status === 'speaking') {
-          const waveA = Math.sin(phase * 1.4 + i * 0.42) * 0.5 + 0.5;
-          const waveB = Math.cos(phase * 0.9 - i * 0.27) * 0.5 + 0.5;
-          const energy = Math.max(0.28, liveAmp);
-          target = 0.12 + envelope * energy * (0.35 + 0.65 * waveA * waveB);
+          const waveA = Math.sin(phase * 1.3 + i * 0.4) * 0.5 + 0.5;
+          const waveB = Math.cos(phase * 0.85 - i * 0.25) * 0.5 + 0.5;
+          const energy = Math.max(0.24, liveAmp);
+          target = 0.1 + envelope * energy * (0.35 + 0.65 * waveA * waveB);
         } else if (status === 'thinking' || status === 'connecting') {
-          const pulse = Math.sin(phase * 1.5 - i * 0.35) * 0.5 + 0.5;
-          target = 0.1 + envelope * (0.14 + 0.24 * pulse);
+          const pulse = Math.sin(phase * 1.4 - i * 0.35) * 0.5 + 0.5;
+          target = 0.08 + envelope * (0.1 + 0.2 * pulse);
         } else {
-          const gentle = Math.sin(phase * 0.5 + i * 0.3) * 0.5 + 0.5;
-          target = 0.08 + envelope * 0.08 * gentle;
+          // Completely calm flatline acoustic studio rest state when idle or muted
+          target = 0.07 + envelope * 0.03;
         }
 
-        barHeights[i] += (target - barHeights[i]) * 0.22;
-        const barH = Math.max(4 * dpr, barHeights[i] * (h * 0.86));
+        barHeights[i] += (target - barHeights[i]) * 0.24;
+        const barH = Math.max(3.5 * dpr, barHeights[i] * (h * 0.84));
         const x = startX + i * (barWidth + gap);
         const y = centerY - barH / 2;
         const radius = Math.min(barWidth / 2, barH / 2);
@@ -111,7 +112,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
     <canvas
       ref={canvasRef}
       aria-label="Live audio waveform"
-      className="h-16 w-full max-w-md mx-auto block"
+      className="h-14 w-full max-w-md mx-auto block"
     />
   );
 };

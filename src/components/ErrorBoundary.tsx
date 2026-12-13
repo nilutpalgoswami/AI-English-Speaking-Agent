@@ -28,8 +28,8 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B0F1A] p-6">
-          <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-center">
+        <div className="min-h-screen flex items-center justify-center bg-[#F7F9FB] dark:bg-[#0B1117] p-6">
+          <div className="max-w-md w-full rounded-3xl bg-white dark:bg-[#111822] border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-center">
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">
               Something went wrong
             </h1>
@@ -39,7 +39,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors"
             >
               Reload App
             </button>
