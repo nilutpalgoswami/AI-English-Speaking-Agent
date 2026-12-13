@@ -1401,7 +1401,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-                    English Learning Level (Level 0 → Level 5)
+                    English proficiency (CEFR A1 → C2)
                   </label>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                     {LEARNING_LEVELS.map((lvl) => (
