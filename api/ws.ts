@@ -15,7 +15,6 @@ app.get('/api/ws', (_req, res) => {
 const server = createServer(app);
 const websocketServer = new WebSocketServer({
   server,
-  path: '/api/ws',
   maxPayload: 256 * 1024,
 });
 
