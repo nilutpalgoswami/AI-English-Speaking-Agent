@@ -1099,18 +1099,22 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         };
 
         ws.onerror = () => {
-          if (!connectedOnce && isActiveRef.current) {
+          if (isActiveRef.current && engineModeRef.current === 'live') {
             fallbackFromLiveToContinuous(
-              'Could not open Live Voice WebSocket — switched automatically to Continuous Voice Mode.',
+              connectedOnce
+                ? 'Live Voice had a network interruption. Switched to the fast backup speaking mode.'
+                : 'Could not open Live Voice. Switched to the fast backup speaking mode.',
               topicOverride
             );
           }
         };
 
         ws.onclose = () => {
-          if (!connectedOnce && isActiveRef.current) {
+          if (isActiveRef.current && engineModeRef.current === 'live') {
             fallbackFromLiveToContinuous(
-              'Live Voice closed before connecting — switched automatically to Continuous Voice Mode.',
+              connectedOnce
+                ? 'Live Voice connection ended unexpectedly. Switched to the fast backup speaking mode.'
+                : 'Live Voice closed before connecting. Switched to the fast backup speaking mode.',
               topicOverride
             );
           }
