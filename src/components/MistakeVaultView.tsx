@@ -8,6 +8,15 @@ interface MistakeVaultViewProps {
   onMarkReviewed: (item: MistakeVaultItem) => Promise<void>;
 }
 
+const CEFR_BADGES: Record<MistakeVaultItem['level'], string> = {
+  level0: 'A1',
+  level1: 'A2',
+  level2: 'B1',
+  level3: 'B2',
+  level4: 'C1',
+  level5: 'C2',
+};
+
 export const MistakeVaultView: React.FC<MistakeVaultViewProps> = ({
   items,
   onDelete,
@@ -112,7 +121,7 @@ export const MistakeVaultView: React.FC<MistakeVaultViewProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">{item.category}</span>
-                  <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">{item.level.toUpperCase().replace('LEVEL', 'A')}</span>
+                  <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">{CEFR_BADGES[item.level]}</span>
                   {item.reviewCount > 0 && <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" /> Reviewed {item.reviewCount}×</span>}
                 </div>
                 <button type="button" disabled={busyId === item.id} onClick={() => void handleDelete(item)} aria-label="Delete saved correction" className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 disabled:opacity-50"><Trash2 className="h-4 w-4 mx-auto" /></button>
