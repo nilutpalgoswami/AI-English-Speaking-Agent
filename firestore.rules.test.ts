@@ -289,6 +289,39 @@ class FirestoreRuleEngine {
     );
   }
 
+  private isValidMistake(data: DocData, userId: string, auth: AuthContext) {
+    const keys = ['userId','original','corrected','naturalAlternative','explanation','category','coachDimension','level','assameseTip','assameseScript','reviewCount','createdAt','lastReviewedAt','updatedAt'];
+    return !!auth && hasAll(data, keys) && hasOnly(data, keys) &&
+      data.userId === auth.uid && data.userId === userId &&
+      typeof data.original === 'string' && data.original.length > 0 && data.original.length <= 500 &&
+      typeof data.corrected === 'string' && data.corrected.length > 0 && data.corrected.length <= 500 &&
+      typeof data.naturalAlternative === 'string' && data.naturalAlternative.length <= 500 &&
+      typeof data.explanation === 'string' && data.explanation.length <= 500 &&
+      typeof data.category === 'string' && data.category.length <= 60 &&
+      typeof data.coachDimension === 'string' && data.coachDimension.length <= 40 &&
+      typeof data.level === 'string' && VALID_LEVELS.has(data.level) &&
+      typeof data.assameseTip === 'string' && data.assameseTip.length <= 300 &&
+      typeof data.assameseScript === 'string' && data.assameseScript.length <= 300 &&
+      isInt(data.reviewCount) && (data.reviewCount as number) >= 0 &&
+      isTimestamp(data.createdAt) && (data.lastReviewedAt === null || isTimestamp(data.lastReviewedAt)) &&
+      isTimestamp(data.updatedAt);
+  }
+
+  private isValidAssessment(data: DocData, userId: string, auth: AuthContext) {
+    const keys = ['userId','cefrLevel','legacyLevel','scores','confidenceSummary','strengths','focusAreas','blockers','createdAt'];
+    const scores = data.scores as Record<string, unknown> | undefined;
+    return !!auth && hasAll(data, keys) && hasOnly(data, keys) &&
+      data.userId === auth.uid && data.userId === userId &&
+      typeof data.cefrLevel === 'string' && ['A1','A2','B1','B2','C1','C2'].includes(data.cefrLevel) &&
+      typeof data.legacyLevel === 'string' && VALID_LEVELS.has(data.legacyLevel) &&
+      !!scores && ['fluency','grammar','pronunciation','vocabulary'].every((key) => isInt(scores[key]) && (scores[key] as number) >= 0 && (scores[key] as number) <= 100) &&
+      typeof data.confidenceSummary === 'string' && data.confidenceSummary.length <= 500 &&
+      this.isValidStringList(data.strengths, 5, 180) &&
+      this.isValidStringList(data.focusAreas, 5, 180) &&
+      this.isValidStringList(data.blockers, 3, 180) &&
+      isTimestamp(data.createdAt);
+  }
+
   public evaluate(
     op: 'get' | 'list' | 'create' | 'update' | 'delete',
     docPath: string,
