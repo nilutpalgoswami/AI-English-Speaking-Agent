@@ -5,6 +5,7 @@ import {
   GEMINI_MODELS,
   GeminiServiceError,
   generateTextContent,
+  generateFastTextContent,
   getAi,
   getLiveAi,
   getMissingApiKeyMessage,
@@ -528,6 +529,183 @@ Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effor
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err, 'Failed to generate AI speaking response. Please try again.');
+    }
+  });
+
+  // 2b. Single-request voice turn: audio understanding + coaching response in one fast model call.
+  // This is the low-latency fallback when a persistent Live WebSocket cannot be opened.
+  router.post('/voice-turn', rateLimitMiddleware(45, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const audioBase64 = validateString(req.body?.audioBase64, 12_000_000);
+      const mimeType = validateString(req.body?.mimeType, 64) || 'audio/webm';
+      const level = normalizeServerLevel(req.body?.level);
+      const topic = validateString(req.body?.topic, 80) || 'Daily Life';
+      const mode = validateString(req.body?.mode, 32) || 'conversation';
+      const assameseHelp = req.body?.assameseHelp !== false;
+      const interviewRole = validateString(req.body?.interviewRole, 80) || undefined;
+      const challengePrompt = validateString(req.body?.challengePrompt, 1200) || undefined;
+      const lessonTitle = validateString(req.body?.lessonTitle, 100) || undefined;
+      const lessonConcept = validateString(req.body?.lessonConcept, 400) || undefined;
+      const learnerName = validateString(req.body?.learnerName, 40) || undefined;
+      const speechSpeed = Math.min(1.3, Math.max(0.75, Number(req.body?.speechSpeed) || 1));
+      const commonMistakes = Array.isArray(req.body?.commonMistakes)
+        ? req.body.commonMistakes.filter((item: unknown): item is string => typeof item === 'string').slice(0, 6)
+        : [];
+      const mistakeMemory = Array.isArray(req.body?.mistakeMemory)
+        ? req.body.mistakeMemory
+            .filter((item: unknown): item is string => typeof item === 'string')
+            .map((item: string) => item.trim().slice(0, 240))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
+      const correctionMode = req.body?.correctionMode === 'coach' ? 'coach' : 'flow';
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+
+      if (!audioBase64) {
+        res.status(400).json({ error: 'No voice recording was received. Please speak and try again.', code: 'BAD_REQUEST' });
+        return;
+      }
+
+      const historyText = rawHistory
+        .slice(-8)
+        .filter((entry: unknown) => Boolean(entry && typeof entry === 'object' && typeof (entry as { text?: unknown }).text === 'string'))
+        .map((entry: { role?: string; text: string }) => `${entry.role === 'ai' ? 'Coach' : 'Learner'}: ${entry.text.slice(0, 500)}`)
+        .join('\n');
+
+      const systemInstruction = buildTutorSystemInstruction({
+        level,
+        topic,
+        mode,
+        assameseHelp,
+        interviewRole,
+        challengePrompt,
+        speechSpeed,
+        lessonTitle,
+        lessonConcept,
+        commonMistakes,
+        mistakeMemory,
+        learnerName,
+        correctionMode,
+      });
+
+      const prompt = `Listen to the attached learner audio. This request must complete the entire turn in one response:
+1. Transcribe exactly what the learner said as heard, preserving grammar errors and language mixing. They may speak English, Assamese, Romanized Assamese, Anglo-Assamese, or Hindi. Do not invent words if unclear.
+2. Reply as Linguora AI, following the system instruction and the conversation history. Keep spokenReply to 2–3 concise natural sentences and end with one relevant question. Use the learner's actual meaning, not a guessed one.
+3. In Flow mode, keep the spoken reply natural and put corrections only in the structured correction object. In Instant Coach mode, include at most one gentle correction and invite a repeat.
+4. Return concise Assamese helper text only when useful, and a vocabulary suggestion only when there is a genuinely useful phrase.
+Conversation so far:
+${historyText || '(This is the first spoken turn.)'}
+Return the transcript and coaching response together as strict JSON.`;
+
+      const response = await generateFastTextContent({
+        contents: {
+          parts: [
+            { inlineData: { mimeType, data: audioBase64 } },
+            { text: prompt },
+          ],
+        },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          maxOutputTokens: 520,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              heardTranscript: { type: Type.STRING },
+              spokenReply: { type: Type.STRING },
+              assameseHelper: { type: Type.STRING },
+              assameseScript: { type: Type.STRING },
+              correction: {
+                type: Type.OBJECT,
+                properties: {
+                  hasMistake: { type: Type.BOOLEAN },
+                  detectedLanguage: { type: Type.STRING },
+                  original: { type: Type.STRING },
+                  corrected: { type: Type.STRING },
+                  naturalAlternative: { type: Type.STRING },
+                  explanation: { type: Type.STRING },
+                  assameseTip: { type: Type.STRING },
+                  assameseScript: { type: Type.STRING },
+                  mistakeCategory: { type: Type.STRING },
+                  coachDimension: { type: Type.STRING },
+                  shouldRepeat: { type: Type.BOOLEAN },
+                },
+                required: ['hasMistake', 'detectedLanguage', 'original', 'corrected', 'naturalAlternative', 'explanation', 'shouldRepeat'],
+              },
+              suggestedVocab: {
+                type: Type.OBJECT,
+                properties: {
+                  include: { type: Type.BOOLEAN },
+                  word: { type: Type.STRING },
+                  phonetic: { type: Type.STRING },
+                  meaning: { type: Type.STRING },
+                  assameseMeaning: { type: Type.STRING },
+                  example: { type: Type.STRING },
+                },
+                required: ['include', 'word', 'phonetic', 'meaning', 'assameseMeaning', 'example'],
+              },
+            },
+            required: ['heardTranscript', 'spokenReply', 'assameseHelper', 'assameseScript', 'correction', 'suggestedVocab'],
+          },
+        },
+      });
+
+      const parsed = parseStrictModelJson<{
+        heardTranscript?: string;
+        spokenReply?: string;
+        assameseHelper?: string;
+        assameseScript?: string;
+        correction?: {
+          hasMistake?: boolean;
+          detectedLanguage?: string;
+          original?: string;
+          corrected?: string;
+          naturalAlternative?: string;
+          explanation?: string;
+          assameseTip?: string;
+          assameseScript?: string;
+          mistakeCategory?: string;
+          coachDimension?: string;
+          shouldRepeat?: boolean;
+        };
+        suggestedVocab?: {
+          include?: boolean;
+          word?: string;
+          phonetic?: string;
+          meaning?: string;
+          assameseMeaning?: string;
+          example?: string;
+        };
+      }>(response.text, 'fast voice conversation');
+
+      if (
+        typeof parsed.heardTranscript !== 'string' ||
+        !parsed.spokenReply?.trim() ||
+        !parsed.correction ||
+        typeof parsed.correction.hasMistake !== 'boolean' ||
+        !parsed.suggestedVocab ||
+        typeof parsed.suggestedVocab.include !== 'boolean'
+      ) {
+        throw new GeminiServiceError('The voice coach returned an incomplete turn. Please try speaking again.', 502, 'INVALID_AI_RESPONSE');
+      }
+
+      if (!assameseHelp) {
+        parsed.assameseHelper = '';
+        parsed.assameseScript = '';
+      }
+
+      res.json({
+        heardTranscript: parsed.heardTranscript.trim().slice(0, 2000),
+        spokenReply: parsed.spokenReply.trim().slice(0, 700),
+        assameseHelper: (parsed.assameseHelper || '').trim().slice(0, 500),
+        assameseScript: (parsed.assameseScript || '').trim().slice(0, 500),
+        correction: parsed.correction,
+        suggestedVocab: parsed.suggestedVocab,
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not process your spoken turn. Please try again.', runtime);
     }
   });
 
