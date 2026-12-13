@@ -114,6 +114,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
+  const [dataHydratedForUid, setDataHydratedForUid] = useState<string | null>(null);
+  const assessmentPromptedUidRef = useRef<string | null>(null);
   const [section, setSection] = useState<AppSection>('speak');
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
@@ -215,12 +217,15 @@ export default function App() {
       setDailyLogs([]);
       setMistakeVault([]);
       setAssessmentHistory([]);
+      setDataHydratedForUid(null);
+      assessmentPromptedUidRef.current = null;
       setDataLoading(false);
       return;
     }
 
     let cancelled = false;
     setDataLoading(true);
+    setDataHydratedForUid(null);
     const uid = user.uid;
 
     const hydrate = async () => {
@@ -244,6 +249,7 @@ export default function App() {
         setDailyLogs(loadedDaily);
         setMistakeVault(loadedMistakes);
         setAssessmentHistory(loadedAssessments);
+        setDataHydratedForUid(uid);
 
         const nextLesson =
           LESSON_CURRICULUM.find((l) => l.id === loadedProfile.currentLessonId) ||
@@ -264,6 +270,17 @@ export default function App() {
       cancelled = true;
     };
   }, [authReady, user, showToast, updateProfileState]);
+
+  // New learners are guided through the four-stage CEFR assessment after their
+  // account data has loaded successfully. Existing learners with an assessment
+  // history go straight to their dashboard. The prompt is shown once per login.
+  useEffect(() => {
+    if (!user || dataLoading || dataHydratedForUid !== user.uid) return;
+    if (assessmentHistory.length > 0) return;
+    if (assessmentPromptedUidRef.current === user.uid) return;
+    assessmentPromptedUidRef.current = user.uid;
+    setAssessmentOpen(true);
+  }, [user, dataLoading, dataHydratedForUid, assessmentHistory.length]);
 
   const handleSignIn = async () => {
     setAuthLoading(true);
