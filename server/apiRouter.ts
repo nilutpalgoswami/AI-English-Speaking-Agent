@@ -304,6 +304,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         '/api/assess-level',
         '/api/practice/grammar',
         '/api/practice/pronunciation',
+        '/api/practice/shadowing',
         '/api/practice/vocabulary',
         '/api/practice/challenge',
         '/api/practice/topic',
@@ -1083,6 +1084,44 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err, 'Could not analyze your pronunciation recording.', runtime);
+    }
+  });
+
+  // Personalised CEFR-matched shadowing sentence generator
+  router.post('/practice/shadowing', rateLimitMiddleware(30, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const level = normalizeServerLevel(req.body?.level);
+      const topic = validateString(req.body?.topic, 80) || 'Everyday conversation';
+      const response = await generateTextContent({
+        contents: \`Create ONE natural, age-appropriate spoken-English shadowing sentence for an Assamese learner at \${level}. Topic: \${topic}. Choose a useful rhythm, consonant cluster, word ending, or connected-speech feature. Keep it meaningful, not an artificial tongue twister. A1/A2: 6–12 words. B1/B2: 10–18 words. C1/C2: 12–22 words. Include a short explanation of the sound/rhythm focus, a real-life context, and a concise Assamese Unicode tip. Return strict JSON.\`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              sentence: { type: Type.STRING },
+              focus: { type: Type.STRING },
+              context: { type: Type.STRING },
+              assameseTip: { type: Type.STRING },
+            },
+            required: ['sentence', 'focus', 'context', 'assameseTip'],
+          },
+        },
+      });
+      const generated = parseStrictModelJson<{ sentence?: string; focus?: string; context?: string; assameseTip?: string }>(response.text, 'shadowing practice sentence');
+      if (!generated.sentence?.trim() || !generated.focus?.trim() || !generated.context?.trim() || typeof generated.assameseTip !== 'string') {
+        throw new GeminiServiceError('The AI returned an incomplete shadowing exercise. Please generate another sentence.', 502, 'INVALID_AI_RESPONSE');
+      }
+      res.json({
+        sentence: generated.sentence.trim().slice(0, 240),
+        focus: generated.focus.trim().slice(0, 160),
+        context: generated.context.trim().slice(0, 240),
+        assameseTip: generated.assameseTip.trim().slice(0, 240),
+      });
+    } catch (err) {
+      handleApiError(res, err, 'Could not generate a shadowing sentence right now.', runtime);
     }
   });
 
