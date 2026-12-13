@@ -9,7 +9,7 @@ interface LevelAssessmentModalProps {
   isOpen: boolean;
   currentLevel: LearningLevel;
   onClose: () => void;
-  onApplyLevel: (level: LearningLevel) => void;
+  onApplyLevel: (level: LearningLevel, result: LevelAssessmentResult) => void;
 }
 
 type AssessmentStage = {
@@ -323,7 +323,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
 
               <div className="flex flex-wrap justify-end gap-3 pt-2">
                 <button type="button" onClick={resetAssessment} className="min-h-[42px] px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Retake test</button>
-                <button type="button" onClick={() => { onApplyLevel(result.recommendedLevel); onClose(); }} className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold">Start learning at {result.cefrLevel}</button>
+                <button type="button" onClick={() => { onApplyLevel(result.recommendedLevel, result); onClose(); }} className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold">Start learning at {result.cefrLevel}</button>
               </div>
             </div>
           )}
