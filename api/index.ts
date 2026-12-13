@@ -17,11 +17,25 @@ app.use((req, res, next) => {
   next();
 });
 
-// Normalize Vercel rewritten URLs safely (e.g. /api/index?path=... or /api/practice/challenge)
+// Preserve the requested API endpoint when Vercel rewrites /api/* to this single function.
+// The rewrite forwards the original suffix as ?path=..., so /api/practice/challenge
+// reaches Express as /api/practice/challenge rather than collapsing to /api/index.
 app.use((req, _res, next) => {
   if (req.url.startsWith('/api/index')) {
-    const rest = req.url.slice('/api/index'.length);
-    req.url = rest.startsWith('/') ? `/api${rest}` : `/api/${rest}`;
+    const parsedUrl = new URL(req.url, 'http://localhost');
+    const forwardedPath = parsedUrl.searchParams.get('path');
+
+    if (forwardedPath) {
+      const safePath = forwardedPath.replace(/^\\/+/, '');
+      if (safePath && !safePath.split('/').includes('..')) {
+        parsedUrl.searchParams.delete('path');
+        const remainingQuery = parsedUrl.searchParams.toString();
+        req.url = `/api/${safePath}${remainingQuery ? `?${remainingQuery}` : ''}`;
+      }
+    } else {
+      const rest = req.url.slice('/api/index'.length);
+      req.url = rest.startsWith('/') ? `/api${rest}` : `/api/${rest}`;
+    }
   }
   next();
 });
