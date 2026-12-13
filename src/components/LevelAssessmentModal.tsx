@@ -155,7 +155,7 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
                   Speak for 5–20 seconds to introduce yourself
                 </p>
                 <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Say your name, what you do, and why you want to improve your English. Pure Assamese or Anglo-Assamese is completely welcome — if you are starting from zero, SpeakUp AI will place you at Level 0.
+                  Say your name, what you do, and why you want to improve your English. Pure Assamese or Anglo-Assamese is completely welcome — if you are starting from zero, Linguora AI will place you at Level 0.
                 </p>
               </div>
 
