@@ -194,19 +194,18 @@ export const LevelAssessmentModal: React.FC<LevelAssessmentModalProps> = ({
       recorderRef.current = recorder;
       recorder.start(250);
       setIsRecording(true);
+      let elapsed = 0;
       timerRef.current = window.setInterval(() => {
-        setRecordSeconds((seconds) => {
-          if (seconds + 1 >= STAGES[stageIndex].maxSeconds) {
-            window.setTimeout(() => {
-              if (recorderRef.current?.state === 'recording') {
-                setIsRecording(false);
-                recorderRef.current.stop();
-              }
-            }, 0);
-            return STAGES[stageIndex].maxSeconds;
+        elapsed += 1;
+        setRecordSeconds(elapsed);
+        if (elapsed >= STAGES[stageIndex].maxSeconds) {
+          if (timerRef.current !== null) window.clearInterval(timerRef.current);
+          timerRef.current = null;
+          if (recorderRef.current?.state === 'recording') {
+            setIsRecording(false);
+            recorderRef.current.stop();
           }
-          return seconds + 1;
-        });
+        }
       }, 1000);
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
