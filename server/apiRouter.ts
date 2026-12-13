@@ -811,7 +811,7 @@ If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an 
       }
       if (validStages.length === 4) {
         validStages.forEach((stage: any, index: number) => {
-          const audio = validateString(stage.audioBase64, 5_000_000);
+          const audio = validateString(stage.audioBase64, 2_800_000);
           const type = validateString(stage.mimeType, 64) || 'audio/webm';
           if (audio) {
             stageParts.push({ text: `STAGE ${index + 1}: ${stageNames[index]}. Prompt: ${validateString(stage.prompt, 500)}. Evaluate only what this recording demonstrates.` });
