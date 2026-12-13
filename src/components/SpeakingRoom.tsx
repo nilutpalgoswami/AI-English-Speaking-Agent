@@ -804,7 +804,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         const stream = await ensureMicStream();
 
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/live`);
+        const wsPath = serverHealth?.runtime === 'vercel' ? '/api/ws' : '/ws/live';
+        const ws = new WebSocket(`${wsProtocol}//${window.location.host}${wsPath}`);
         wsRef.current = ws;
 
         let connectedOnce = false;
@@ -834,6 +835,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               lessonTitle: activeLesson?.title,
               lessonConcept: activeLesson?.conceptSummary,
               commonMistakes: profile.commonMistakes || [],
+              mistakeMemory: mistakeMemory.slice(0, 5),
+              correctionMode,
               learnerName: learnerFirstName,
             })
           );
@@ -858,7 +861,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               const inputCtx = new AudioContext({ sampleRate: 16000 });
               inputCtxRef.current = inputCtx;
               const source = inputCtx.createMediaStreamSource(stream);
-              const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+              const processor = inputCtx.createScriptProcessor(2048, 1, 1);
               processorRef.current = processor;
 
               processor.onaudioprocess = (e) => {
@@ -1027,6 +1030,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       activeLesson?.title,
       activeLesson?.conceptSummary,
       learnerFirstName,
+      mistakeMemory,
+      correctionMode,
       analyzeUtteranceInBackground,
       scheduleLiveAudioChunk,
       stopLivePlaybackQueue,
