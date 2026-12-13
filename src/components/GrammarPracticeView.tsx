@@ -158,9 +158,21 @@ export const GrammarPracticeView: React.FC<GrammarPracticeViewProps> = ({
       )}
 
       {error && (
-        <p className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <p className="text-sm text-rose-700 dark:text-rose-300">{error}</p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadExercises(focus)}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
+        </div>
       )}
 
       {audioNote && (

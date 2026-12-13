@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowRight, Mic } from 'lucide-react';
+import { ArrowRight, Loader2, Mic, RefreshCw, Sparkles } from 'lucide-react';
 import { CONVERSATION_TOPICS, LEARNING_LEVELS } from '../data/curriculum';
-import { LearningLevel } from '../types';
+import { LearningLevel, TopicInfo } from '../types';
+import { safeApiFetch } from '../utils/apiClient';
 
 interface TopicsViewProps {
   currentTopic: string;
@@ -15,15 +16,44 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
   onStartTopic,
 }) => {
   const [filterLevel, setFilterLevel] = useState<'all' | LearningLevel>('all');
+  const [generatedTopics, setGeneratedTopics] = useState<TopicInfo[]>([]);
+  const [generating, setGenerating] = useState(false);
+  const [topicError, setTopicError] = useState<string | null>(null);
+
+  const allTopics = [...generatedTopics, ...CONVERSATION_TOPICS];
 
   const filtered =
     filterLevel === 'all'
-      ? CONVERSATION_TOPICS
-      : CONVERSATION_TOPICS.filter((t) => t.recommendedLevel === filterLevel);
+      ? allTopics
+      : allTopics.filter((t) => t.recommendedLevel === filterLevel);
 
   const currentMeta = LEARNING_LEVELS.find((l) => l.id === currentLevel) || LEARNING_LEVELS[0];
   const getBadge = (id: LearningLevel) =>
     LEARNING_LEVELS.find((l) => l.id === id)?.badge || id;
+
+  const handleGenerateTopic = async () => {
+    setGenerating(true);
+    setTopicError(null);
+    try {
+      const targetLevel = filterLevel === 'all' ? currentLevel : filterLevel;
+      const data = await safeApiFetch<{ topic?: TopicInfo }>('/api/practice/topic', {
+        method: 'POST',
+        body: {
+          level: targetLevel,
+          existingTopics: allTopics.map((t) => t.name),
+        },
+        timeoutMs: 25000,
+      });
+      if (!data.topic?.name) {
+        throw new Error('Could not generate a new topic right now.');
+      }
+      setGeneratedTopics((prev) => [data.topic!, ...prev]);
+    } catch (err) {
+      setTopicError(err instanceof Error ? err.message : 'Failed to generate a conversation topic.');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   return (
     <div className="space-y-6 pb-8">
@@ -38,34 +68,64 @@ export const TopicsView: React.FC<TopicsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-800/80 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setFilterLevel('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              filterLevel === 'all'
-                ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
+            onClick={() => void handleGenerateTopic()}
+            disabled={generating}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-60"
           >
-            All Topics
+            {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            New AI Topic
           </button>
-          {LEARNING_LEVELS.map((lvl) => (
+
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-slate-800/80 overflow-x-auto">
             <button
-              key={lvl.id}
               type="button"
-              onClick={() => setFilterLevel(lvl.id)}
+              onClick={() => setFilterLevel('all')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                filterLevel === lvl.id
+                filterLevel === 'all'
                   ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {lvl.badge}
+              All Topics
             </button>
-          ))}
+            {LEARNING_LEVELS.map((lvl) => (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => setFilterLevel(lvl.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  filterLevel === lvl.id
+                    ? 'bg-white dark:bg-[#111822] text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {lvl.badge}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
+
+      {topicError && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <p className="text-sm text-rose-700 dark:text-rose-300">{topicError}</p>
+          <button
+            type="button"
+            onClick={() => void handleGenerateTopic()}
+            disabled={generating}
+            className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((topic) => {

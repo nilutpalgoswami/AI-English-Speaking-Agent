@@ -46,7 +46,9 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   const isDoneToday = profile.dailyChallengeCompleted && profile.dailyChallengeDate === today;
   const levelMeta = LEARNING_LEVELS.find((l) => l.id === profile.level) || LEARNING_LEVELS[0];
 
-  const fetchChallenge = useCallback(async () => {
+  const previousTitleRef = useRef<string | undefined>(undefined);
+
+  const fetchChallenge = useCallback(async (forceFresh = false) => {
     setLoading(true);
     setError(null);
     setEvaluation(null);
@@ -57,12 +59,19 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
           action: 'generate',
           level: profile.level,
           date: today,
+          ...(forceFresh && previousTitleRef.current
+            ? {
+                previousTitle: previousTitleRef.current,
+                variationNonce: String(Date.now()),
+              }
+            : {}),
         },
         timeoutMs: 25000,
       });
-      if (!data.promptQuestion) {
-        throw new Error('Could not load today’s challenge.');
+      if (!data.promptQuestion || !data.title) {
+        throw new Error('Could not load today’s challenge. Please tap Retry.');
       }
+      previousTitleRef.current = data.title;
       setChallenge(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load daily challenge.');
@@ -72,7 +81,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
   }, [profile.level, today]);
 
   useEffect(() => {
-    void fetchChallenge();
+    void fetchChallenge(false);
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -187,7 +196,7 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
 
         <button
           type="button"
-          onClick={() => void fetchChallenge()}
+          onClick={() => void fetchChallenge(true)}
           disabled={loading}
           className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111822] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors"
         >
@@ -287,9 +296,23 @@ export const DailyChallengeView: React.FC<DailyChallengeViewProps> = ({
       ) : null}
 
       {error && (
-        <p className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <p className="text-sm text-rose-700 dark:text-rose-300 leading-relaxed">
+            {error}
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void fetchChallenge(true)}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Retry
+          </button>
+        </div>
       )}
 
       {evaluation && (

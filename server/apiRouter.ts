@@ -1,5 +1,21 @@
 import express from 'express';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
+import {
+  classifyGeminiError,
+  GEMINI_MODELS,
+  GeminiServiceError,
+  generateTextContent,
+  getAi,
+  getLiveAi,
+  getMissingApiKeyMessage,
+  getServerApiKey,
+  getTtsAi,
+  hasValidApiKey,
+  parseSafeModelJson,
+  parseStrictModelJson,
+} from './geminiService.js';
+
+export { getAi, getLiveAi, getServerApiKey, getTtsAi, hasValidApiKey };
 
 export type ServerLearningLevel =
   | 'level0'
@@ -18,63 +34,6 @@ const ALLOWED_LEVELS = new Set<ServerLearningLevel>([
   'level4',
   'level5',
 ]);
-
-// Lazily resolve and cache Gemini SDK clients so env vars injected at runtime
-// (Node, Cloud Run, or Vercel Serverless) are always read reliably and never stale.
-let cachedKey = '';
-let cachedAi: GoogleGenAI | null = null;
-let cachedLiveAi: GoogleGenAI | null = null;
-let cachedTtsAi: GoogleGenAI | null = null;
-
-export function getServerApiKey(): string {
-  const raw = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
-  const unquoted = raw.replace(/^["']|["']$/g, '').trim();
-  if (!unquoted || unquoted === 'MY_GEMINI_API_KEY' || unquoted === 'YOUR_GEMINI_API_KEY') {
-    return '';
-  }
-  return unquoted;
-}
-
-export function hasValidApiKey(): boolean {
-  return getServerApiKey().length > 10;
-}
-
-function ensureClients(): { ai: GoogleGenAI; liveAi: GoogleGenAI; ttsAi: GoogleGenAI } {
-  const key = getServerApiKey();
-  if (!key) {
-    throw new Error('MISSING_API_KEY');
-  }
-  if (!cachedAi || !cachedLiveAi || !cachedTtsAi || cachedKey !== key) {
-    cachedKey = key;
-    cachedAi = new GoogleGenAI({
-      apiKey: key,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-    cachedLiveAi = new GoogleGenAI({
-      apiKey: key,
-      apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-    cachedTtsAi = new GoogleGenAI({
-      apiKey: key,
-      apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-  }
-  return { ai: cachedAi, liveAi: cachedLiveAi, ttsAi: cachedTtsAi };
-}
-
-export function getAi(): GoogleGenAI {
-  return ensureClients().ai;
-}
-
-export function getLiveAi(): GoogleGenAI {
-  return ensureClients().liveAi;
-}
-
-export function getTtsAi(): GoogleGenAI {
-  return ensureClients().ttsAi;
-}
 
 export function sanitizeVoice(voice?: string): string {
   return voice && ALLOWED_VOICES.has(voice) ? voice : 'Zephyr';
@@ -273,27 +232,13 @@ function rateLimitMiddleware(maxRequests: number, windowMs: number) {
 }
 
 function safeParseModelJson<T>(rawText: string | undefined, fallback: T): T {
-  const cleaned = (rawText ?? '')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  if (!cleaned) return fallback;
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch (err) {
-    console.error('[SpeakUp JSON Parse Fallback]', err, cleaned.slice(0, 200));
-    return fallback;
-  }
+  return parseSafeModelJson(rawText, fallback);
 }
 
 function ensureApiKey(res: express.Response, runtime: 'node' | 'vercel'): boolean {
   if (!hasValidApiKey()) {
     res.status(503).json({
-      error:
-        runtime === 'vercel'
-          ? 'Administrator setup required: GEMINI_API_KEY is not configured in Vercel Environment Variables. Add GEMINI_API_KEY under Project Settings → Environment Variables (Production & Preview) and redeploy.'
-          : 'Administrator setup required: GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY to your server environment and restart.',
+      error: getMissingApiKeyMessage(runtime),
       code: 'MISSING_API_KEY',
     });
     return false;
@@ -301,35 +246,18 @@ function ensureApiKey(res: express.Response, runtime: 'node' | 'vercel'): boolea
   return true;
 }
 
-function handleApiError(res: express.Response, err: unknown, fallbackMsg: string) {
+function handleApiError(
+  res: express.Response,
+  err: unknown,
+  fallbackMsg: string,
+  runtime: 'node' | 'vercel' = 'node'
+) {
   const raw = err instanceof Error ? err.message : String(err);
   console.error('[SpeakUp API Error]', raw);
-
-  if (raw.includes('MISSING_API_KEY')) {
-    res.status(503).json({
-      error:
-        'Administrator setup required: GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your environment variables and redeploy.',
-      code: 'MISSING_API_KEY',
-    });
-    return;
-  }
-  if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
-    res.status(429).json({
-      error: 'The AI voice coach is busy right now (quota limit reached). Please try again shortly.',
-      code: 'RESOURCE_EXHAUSTED',
-    });
-    return;
-  }
-  if (raw.includes('403') || raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID')) {
-    res.status(403).json({
-      error: 'The server Gemini API key was rejected. Please verify GEMINI_API_KEY in your environment settings.',
-      code: 'API_KEY_INVALID',
-    });
-    return;
-  }
-  res.status(500).json({
-    error: fallbackMsg,
-    code: 'AI_REQUEST_FAILED',
+  const classified = classifyGeminiError(err, fallbackMsg, runtime);
+  res.status(classified.status).json({
+    error: classified.message,
+    code: classified.code,
   });
 }
 
@@ -356,11 +284,22 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       hasApiKey: keyConfigured,
       runtime,
       assameseTtsMode: keyConfigured ? 'gemini-multilingual' : 'browser-fallback',
-      adminMessage: keyConfigured
-        ? undefined
-        : runtime === 'vercel'
-          ? 'Add GEMINI_API_KEY in Vercel Project Settings → Environment Variables (Production & Preview) and trigger a fresh deployment.'
-          : 'Configure GEMINI_API_KEY in your server environment variables and restart the server.',
+      endpoints: [
+        '/api/health',
+        '/api/transcribe',
+        '/api/converse',
+        '/api/lesson/turn',
+        '/api/analyze-turn',
+        '/api/tts',
+        '/api/assess-level',
+        '/api/practice/grammar',
+        '/api/practice/pronunciation',
+        '/api/practice/vocabulary',
+        '/api/practice/challenge',
+        '/api/practice/topic',
+        '/api/session/summary',
+      ],
+      adminMessage: keyConfigured ? undefined : getMissingApiKeyMessage(runtime),
     });
   });
 
@@ -385,14 +324,13 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
 
       try {
         const response = await getTtsAi().models.generateContent({
-          model: 'gemini-3.5-transcribe',
+          model: GEMINI_MODELS.transcribe,
           contents: { parts: audioParts },
         });
         transcript = (response.text ?? '').trim();
       } catch (primaryErr) {
-        console.warn('[SpeakUp Transcribe] Primary gemini-3.5-transcribe failed, falling back to gemini-4-hydrogen:', primaryErr);
-        const fallbackRes = await getAi().models.generateContent({
-          model: 'gemini-4-hydrogen',
+        console.warn('[SpeakUp Transcribe] Primary transcribe failed, falling back to multimodal text model:', primaryErr);
+        const fallbackRes = await generateTextContent({
           contents: { parts: audioParts },
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -403,7 +341,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
 
       res.json({ transcript });
     } catch (err) {
-      handleApiError(res, err, 'Could not transcribe your voice clearly. Please speak again.');
+      handleApiError(res, err, 'Could not transcribe your voice clearly. Please speak again.', runtime);
     }
   });
 
@@ -467,8 +405,7 @@ Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effor
         parts: [{ text: promptText }],
       });
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: conversationHistory,
         config: {
           systemInstruction,
@@ -612,8 +549,7 @@ Follow Steps 1 to 4 of the 10-Step Teaching Cycle:
 3. Give 3 crystal-clear spoken English examples.
 4. Ask ONE gentle starter speaking question so the student can immediately answer aloud!`;
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -723,8 +659,7 @@ Follow Steps 1 to 4 of the 10-Step Teaching Cycle:
         return;
       }
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: `Analyze this learner's spoken utterance from an English coaching session (${level}):
 "${userText}"
 
@@ -883,8 +818,7 @@ Recommend the best starting level from:
 Be warm, honest, and encouraging. Include heardTranscript if audio was provided. Return JSON.`,
       });
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: { parts },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -937,8 +871,7 @@ Be warm, honest, and encouraging. Include heardTranscript if audio was provided.
       const level = normalizeServerLevel(req.body?.level);
       const focus = validateString(req.body?.focus, 80) || 'Mixed Essentials';
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: `Generate 5 practical spoken-English grammar practice exercises for a ${level} Assamese learner (focus: ${focus}).
 For level0 or level1, keep sentences ultra-simple (is/am/are, pronouns, basic nouns/verbs, Assamese-to-English). Include 4 options, 1 exact correctAnswer matching one option, a plain-English 1-sentence explanation, and a friendly Assamese note.`,
         config: {
@@ -980,9 +913,20 @@ For level0 or level1, keep sentences ultra-simple (is/am/are, pronouns, basic no
         },
       });
 
-      res.json(safeParseModelJson(response.text, { questions: [] }));
+      const parsed = parseStrictModelJson<{ questions?: unknown[] }>(
+        response.text,
+        'grammar practice'
+      );
+      if (!Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+        throw new GeminiServiceError(
+          'Could not generate grammar exercises right now. Please tap Retry.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
+      }
+      res.json(parsed);
     } catch (err) {
-      handleApiError(res, err, 'Could not generate grammar exercises right now.');
+      handleApiError(res, err, 'Could not generate grammar exercises right now.', runtime);
     }
   });
 
@@ -1000,8 +944,7 @@ For level0 or level1, keep sentences ultra-simple (is/am/are, pronouns, basic no
         return;
       }
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: {
           parts: [
             { inlineData: { mimeType, data: audioBase64 } },
@@ -1048,18 +991,26 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
         },
       });
 
-      res.json(
-        safeParseModelJson(response.text, {
-          clarityScore: 70,
-          heardText: targetSentence,
-          overallFeedback: 'Good effort! Try speaking slowly and finishing each word cleanly.',
-          wellPronounced: [],
-          focusWords: [],
-          encouragement: 'Keep practicing aloud every day!',
-        })
-      );
+      const parsed = parseStrictModelJson<{
+        clarityScore?: number;
+        heardText?: string;
+        overallFeedback?: string;
+        wellPronounced?: string[];
+        focusWords?: { word: string; phonetic: string; tip: string }[];
+        encouragement?: string;
+      }>(response.text, 'pronunciation feedback');
+
+      if (typeof parsed.clarityScore !== 'number' || !parsed.overallFeedback) {
+        throw new GeminiServiceError(
+          'Could not analyze your pronunciation cleanly. Please speak again.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
+      }
+
+      res.json(parsed);
     } catch (err) {
-      handleApiError(res, err, 'Could not analyze your pronunciation recording.');
+      handleApiError(res, err, 'Could not analyze your pronunciation recording.', runtime);
     }
   });
 
@@ -1070,8 +1021,7 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
       const level = normalizeServerLevel(req.body?.level);
       const topic = validateString(req.body?.topic, 80) || 'Daily Life';
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: `Generate 6 practical spoken English words or phrases for a ${level} Assamese learner about "${topic}". Include IPA phonetics, simple English meaning, clear Assamese meaning (Assamese script + Romanized), and a natural spoken example sentence.`,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1099,13 +1049,100 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
         },
       });
 
-      res.json(safeParseModelJson(response.text, { words: [] }));
+      const parsed = parseStrictModelJson<{ words?: unknown[] }>(response.text, 'vocabulary words');
+      if (!Array.isArray(parsed.words) || parsed.words.length === 0) {
+        throw new GeminiServiceError(
+          'Could not generate vocabulary words right now. Please try again.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
+      }
+      res.json(parsed);
     } catch (err) {
-      handleApiError(res, err, 'Could not generate vocabulary words right now.');
+      handleApiError(res, err, 'Could not generate vocabulary words right now.', runtime);
     }
   });
 
-  // 10. Voice-Only Daily English Challenge Generator & Evaluator
+  // 10. Voice-Only Daily English Challenge Generator & Evaluator (supports POST & GET)
+  const handleGenerateChallenge = async (
+    req: express.Request,
+    res: express.Response,
+    params: { level: ServerLearningLevel; date: string; previousTitle?: string; variationNonce?: string }
+  ) => {
+    const avoidClause = params.previousTitle
+      ? ` Generate a completely DIFFERENT topic and question from "${params.previousTitle}".`
+      : '';
+    const variationClause = params.variationNonce
+      ? ` Fresh prompt seed: ${params.variationNonce}.`
+      : '';
+
+    const response = await generateTextContent({
+      contents: `Create a warm, engaging, age-appropriate spoken Daily English Challenge for ${params.date} suited to a ${params.level} Assamese learner (for level0/level1 keep sentences super approachable with 3-4 short spoken starter phrases).${avoidClause}${variationClause} Return strict JSON.`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            date: { type: Type.STRING },
+            title: { type: Type.STRING },
+            scenario: { type: Type.STRING },
+            promptQuestion: { type: Type.STRING },
+            targetSeconds: { type: Type.INTEGER },
+            helpfulPhrases: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['date', 'title', 'scenario', 'promptQuestion', 'targetSeconds', 'helpfulPhrases'],
+        },
+      },
+    });
+
+    const data = parseStrictModelJson<{
+      date?: string;
+      title?: string;
+      scenario?: string;
+      promptQuestion?: string;
+      targetSeconds?: number;
+      helpfulPhrases?: string[];
+    }>(response.text, 'Daily Speaking Challenge');
+
+    if (
+      !data.title?.trim() ||
+      !data.promptQuestion?.trim() ||
+      !data.scenario?.trim() ||
+      !Array.isArray(data.helpfulPhrases) ||
+      data.helpfulPhrases.length === 0
+    ) {
+      throw new GeminiServiceError(
+        'The AI generated an incomplete speaking challenge. Please tap Retry.',
+        502,
+        'INVALID_AI_RESPONSE'
+      );
+    }
+
+    res.json({
+      date: params.date,
+      level: params.level,
+      title: data.title.trim(),
+      scenario: data.scenario.trim(),
+      promptQuestion: data.promptQuestion.trim(),
+      targetSeconds: Math.min(180, Math.max(20, Number(data.targetSeconds) || 45)),
+      helpfulPhrases: data.helpfulPhrases.slice(0, 6),
+    });
+  };
+
+  router.get('/practice/challenge', rateLimitMiddleware(30, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const level = normalizeServerLevel(typeof req.query.level === 'string' ? req.query.level : undefined);
+      const date = validateString(req.query.date, 16) || new Date().toISOString().slice(0, 10);
+      const previousTitle = validateString(req.query.previousTitle, 120) || undefined;
+      const variationNonce = validateString(req.query.variationNonce, 40) || undefined;
+      await handleGenerateChallenge(req, res, { level, date, previousTitle, variationNonce });
+    } catch (err) {
+      handleApiError(res, err, 'Could not generate a new Daily Speaking Challenge right now.', runtime);
+    }
+  });
+
   router.post('/practice/challenge', rateLimitMiddleware(30, 60_000), async (req, res) => {
     if (!ensureApiKey(res, runtime)) return;
     try {
@@ -1114,36 +1151,9 @@ Listen closely to the actual audio recording. Transcribe exactly what you heard 
       const date = validateString(req.body?.date, 16) || new Date().toISOString().slice(0, 10);
 
       if (action === 'generate') {
-        const response = await getAi().models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `Create a warm, practical spoken Daily English Challenge for ${date} suited to a ${level} learner (for level0/level1 keep it super approachable with 3-4 tiny starter phrases).`,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                date: { type: Type.STRING },
-                title: { type: Type.STRING },
-                scenario: { type: Type.STRING },
-                promptQuestion: { type: Type.STRING },
-                targetSeconds: { type: Type.INTEGER },
-                helpfulPhrases: { type: Type.ARRAY, items: { type: Type.STRING } },
-              },
-              required: ['date', 'title', 'scenario', 'promptQuestion', 'targetSeconds', 'helpfulPhrases'],
-            },
-          },
-        });
-
-        const data = safeParseModelJson(response.text, {
-          date,
-          title: 'Talk About Your Day',
-          scenario: 'Tell SpeakUp AI three simple things you did today.',
-          promptQuestion: 'What did you do this morning, and what will you do tonight?',
-          targetSeconds: 45,
-          helpfulPhrases: ['This morning I woke up at...', 'Then I ate...', 'Tonight I plan to...'],
-        });
-        res.json({ ...data, date, level });
+        const previousTitle = validateString(req.body?.previousTitle, 120) || undefined;
+        const variationNonce = validateString(req.body?.variationNonce, 40) || undefined;
+        await handleGenerateChallenge(req, res, { level, date, previousTitle, variationNonce });
         return;
       }
 
@@ -1168,8 +1178,7 @@ ${userResponse ? `Transcript: "${userResponse}"` : 'Listen directly to the attac
 Understand Assamese, Anglo-Assamese, Hindi, or broken English generously. Evaluate grammar, vocabulary, fluency, and communication clarity. Return structured JSON feedback.`,
       });
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: { parts },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1190,18 +1199,116 @@ Understand Assamese, Anglo-Assamese, Hindi, or broken English generously. Evalua
         },
       });
 
-      res.json(
-        safeParseModelJson(response.text, {
-          fluencyScore: 75,
-          clarityNote: 'Great effort expressing your ideas aloud!',
-          strengths: ['Clear main idea'],
-          improvedVersion: userResponse || 'Great speaking practice today.',
-          grammarNotes: ['Keep practicing short, clear sentences daily.'],
-          nextTip: 'Try listening to the polished version and repeating it aloud twice.',
-        })
-      );
+      const evaluation = parseStrictModelJson<{
+        fluencyScore?: number;
+        heardTranscript?: string;
+        clarityNote?: string;
+        strengths?: string[];
+        improvedVersion?: string;
+        grammarNotes?: string[];
+        nextTip?: string;
+      }>(response.text, 'Daily Challenge evaluation');
+
+      if (typeof evaluation.fluencyScore !== 'number' || !evaluation.improvedVersion) {
+        throw new GeminiServiceError(
+          'Could not score your spoken response cleanly. Please record again.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
+      }
+
+      res.json(evaluation);
     } catch (err) {
-      handleApiError(res, err, 'Could not process the Daily Challenge right now.');
+      handleApiError(res, err, 'Could not process the Daily Challenge right now.', runtime);
+    }
+  });
+
+  // 10b. Dynamic Conversation Topic Generator (supports POST & GET)
+  const handleGenerateTopic = async (
+    _req: express.Request,
+    res: express.Response,
+    params: { level: ServerLearningLevel; existingTopics: string[]; interest?: string }
+  ) => {
+    const avoidList = params.existingTopics.length
+      ? ` Do NOT repeat any of these existing topic names: ${params.existingTopics.join(', ')}.`
+      : '';
+    const interestNote = params.interest ? ` Learner interest area: "${params.interest}".` : '';
+
+    const response = await generateTextContent({
+      contents: `Generate 1 fresh, practical, age-appropriate spoken English conversation topic suited for a ${params.level} Assamese learner.${interestNote}${avoidList} Return strict JSON with name (2-4 words), tagline (1 short sentence), starterQuestion (warm open-ended spoken question), and 3 helpful samplePhrases.`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING },
+            tagline: { type: Type.STRING },
+            starterQuestion: { type: Type.STRING },
+            samplePhrases: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['name', 'tagline', 'starterQuestion', 'samplePhrases'],
+        },
+      },
+    });
+
+    const parsed = parseStrictModelJson<{
+      name?: string;
+      tagline?: string;
+      starterQuestion?: string;
+      samplePhrases?: string[];
+    }>(response.text, 'conversation topic');
+
+    if (!parsed.name?.trim() || !parsed.starterQuestion?.trim() || !parsed.tagline?.trim()) {
+      throw new GeminiServiceError(
+        'Could not generate a fresh conversation topic right now. Please try again.',
+        502,
+        'INVALID_AI_RESPONSE'
+      );
+    }
+
+    const slug = parsed.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32);
+
+    res.json({
+      topic: {
+        id: `ai-${slug || 'topic'}-${Date.now()}`,
+        name: parsed.name.trim(),
+        tagline: parsed.tagline.trim(),
+        starterQuestion: parsed.starterQuestion.trim(),
+        samplePhrases: Array.isArray(parsed.samplePhrases) ? parsed.samplePhrases.slice(0, 4) : [],
+        recommendedLevel: params.level,
+      },
+    });
+  };
+
+  router.get('/practice/topic', rateLimitMiddleware(30, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const level = normalizeServerLevel(typeof req.query.level === 'string' ? req.query.level : undefined);
+      const interest = validateString(req.query.interest, 80) || undefined;
+      await handleGenerateTopic(req, res, { level, existingTopics: [], interest });
+    } catch (err) {
+      handleApiError(res, err, 'Could not generate a conversation topic right now.', runtime);
+    }
+  });
+
+  router.post('/practice/topic', rateLimitMiddleware(30, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    try {
+      const level = normalizeServerLevel(req.body?.level);
+      const interest = validateString(req.body?.interest, 80) || undefined;
+      const existingTopics = Array.isArray(req.body?.existingTopics)
+        ? req.body.existingTopics
+            .filter((t: unknown): t is string => typeof t === 'string')
+            .slice(0, 25)
+        : [];
+      await handleGenerateTopic(req, res, { level, existingTopics, interest });
+    } catch (err) {
+      handleApiError(res, err, 'Could not generate a conversation topic right now.', runtime);
     }
   });
 
@@ -1223,8 +1330,7 @@ Understand Assamese, Anglo-Assamese, Hindi, or broken English generously. Evalua
         .map((m: { role?: string; text?: string }) => `${m.role === 'ai' ? 'Coach' : 'Learner'}: ${(m.text || '').slice(0, 400)}`)
         .join('\n');
 
-      const response = await getAi().models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateTextContent({
         contents: `Summarize this English speaking practice session in 2 warm, encouraging sentences highlighting what the learner talked about and one skill they improved:\n\n${condensed}`,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1235,7 +1341,7 @@ Understand Assamese, Anglo-Assamese, Hindi, or broken English generously. Evalua
         summary: (response.text ?? `Completed a ${topic} speaking session.`).trim().slice(0, 900),
       });
     } catch (err) {
-      handleApiError(res, err, 'Could not generate session summary.');
+      handleApiError(res, err, 'Could not generate session summary.', runtime);
     }
   });
 

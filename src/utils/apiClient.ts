@@ -33,20 +33,30 @@ export function parseSafeResponseBody<T>(
       if (status >= 200 && status < 300) {
         return { ok: true, data: parsed };
       }
-      const msg =
-        typeof (parsed as { error?: unknown }).error === 'string' &&
-        (parsed as { error: string }).error.trim()
-          ? (parsed as { error: string }).error.trim()
-          : friendlyStatusMessage(status);
+      const rawErr = (parsed as { error?: unknown }).error;
+      const extractedMsg =
+        typeof rawErr === 'string' && rawErr.trim()
+          ? rawErr.trim()
+          : typeof rawErr === 'object' &&
+              rawErr !== null &&
+              'message' in rawErr &&
+              typeof (rawErr as { message?: unknown }).message === 'string' &&
+              (rawErr as { message: string }).message.trim()
+            ? (rawErr as { message: string }).message.trim()
+            : '';
+      const msg = extractedMsg || friendlyStatusMessage(status);
+      const extractedCode =
+        typeof (parsed as { code?: unknown }).code === 'string'
+          ? (parsed as { code: string }).code
+          : typeof rawErr === 'object' &&
+              rawErr !== null &&
+              'code' in rawErr &&
+              typeof (rawErr as { code?: unknown }).code === 'string'
+            ? (rawErr as { code: string }).code
+            : `HTTP_${status}`;
       return {
         ok: false,
-        error: new ApiClientError(
-          msg,
-          status,
-          typeof (parsed as { code?: unknown }).code === 'string'
-            ? (parsed as { code: string }).code
-            : `HTTP_${status}`
-        ),
+        error: new ApiClientError(msg, status, extractedCode),
       };
     } catch {
       console.error('[SpeakUp API] Malformed JSON response', {
