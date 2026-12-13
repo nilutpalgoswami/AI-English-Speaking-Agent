@@ -849,14 +849,30 @@ Be warm, honest, and encouraging. Include heardTranscript if audio was provided.
         },
       });
 
-      const parsed = safeParseModelJson(response.text, {
-        recommendedLevel: 'level0' as ServerLearningLevel,
-        confidenceSummary: 'You are in the right place to build strong spoken English step by step.',
-        strengths: ['Willingness to speak aloud and practice'],
-        focusAreas: ['Simple greetings and everyday sentences'],
-      });
-      if (!ALLOWED_LEVELS.has(parsed.recommendedLevel as ServerLearningLevel)) {
-        parsed.recommendedLevel = 'level0';
+      const parsed = parseStrictModelJson<{
+        recommendedLevel: ServerLearningLevel;
+        heardTranscript?: string;
+        confidenceSummary: string;
+        strengths: string[];
+        focusAreas: string[];
+        sampleCorrection?: { original: string; improved: string; why: string };
+      }>(response.text, 'speaking level assessment');
+
+      // Never silently classify a learner as a beginner when the model response is
+      // malformed or incomplete. Ask the client to offer a retry instead.
+      if (
+        !ALLOWED_LEVELS.has(parsed.recommendedLevel) ||
+        typeof parsed.confidenceSummary !== 'string' ||
+        !Array.isArray(parsed.strengths) ||
+        !parsed.strengths.every((item) => typeof item === 'string') ||
+        !Array.isArray(parsed.focusAreas) ||
+        !parsed.focusAreas.every((item) => typeof item === 'string')
+      ) {
+        throw new GeminiServiceError(
+          'The AI returned an incomplete level assessment. Please record again and retry.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
       }
       res.json(parsed);
     } catch (err) {
