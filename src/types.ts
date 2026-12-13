@@ -34,9 +34,21 @@ export type AppSection =
   | 'progress'
   | 'history';
 
-export type VoiceStatus = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
+export type VoiceStatus =
+  | 'idle'
+  | 'connecting'
+  | 'reconnecting'
+  | 'listening'
+  | 'understanding'
+  | 'thinking'
+  | 'speaking'
+  | 'error';
 
 export type ConversationEngineMode = 'live' | 'continuous' | 'tap';
+
+export type CoachingMode = 'instant' | 'flow';
+
+export type VoicePlaybackPreference = 'gemini-stream' | 'device-fast';
 
 export interface EnglishCorrection {
   hasMistake: boolean;

@@ -139,6 +139,59 @@ function adaptConfigForLiteModel(
   return next;
 }
 
+function adaptConfigForPrimaryModel(
+  config: GenerateContentParameters['config']
+): GenerateContentParameters['config'] {
+  if (!config) return config;
+  const next = { ...config };
+  // gemini-4-hydrogen does not support ThinkingLevel.MINIMAL; promote to LOW
+  if (next.thinkingConfig?.thinkingLevel === ThinkingLevel.MINIMAL) {
+    next.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+  }
+  return next;
+}
+
+let liteQuotaCooldownUntil = 0;
+
+/**
+ * Low-latency text/multimodal call optimized for real-time voice turns:
+ * uses gemini-3.5-flash-lite (ThinkingLevel.MINIMAL, ~1-1.5s) first,
+ * failing over cleanly to gemini-4-hydrogen (ThinkingLevel.LOW) if needed.
+ * Never fabricates fake data; propagates real errors cleanly if both models fail.
+ */
+export async function generateFastTextContent(
+  params: Omit<GenerateContentParameters, 'model'>
+): Promise<GenerateContentResponse> {
+  const ai = getAi();
+  const now = Date.now();
+  const skipLite = now < liteQuotaCooldownUntil;
+
+  if (!skipLite) {
+    try {
+      return await ai.models.generateContent({
+        ...params,
+        model: GEMINI_MODELS.textFallback,
+        config: adaptConfigForLiteModel(params.config),
+      });
+    } catch (liteErr) {
+      const { retryable, isDailyQuota } = isQuotaOrAvailabilityError(liteErr);
+      if (!retryable) {
+        throw liteErr;
+      }
+      liteQuotaCooldownUntil = Date.now() + (isDailyQuota ? 15 * 60_000 : 30_000);
+      console.warn(
+        `[SpeakUp Gemini] ${GEMINI_MODELS.textFallback} quota/availability limit reached — failing over to ${GEMINI_MODELS.text}.`
+      );
+    }
+  }
+
+  return await ai.models.generateContent({
+    ...params,
+    model: GEMINI_MODELS.text,
+    config: adaptConfigForPrimaryModel(params.config),
+  });
+}
+
 /**
  * Calls Gemini text/multimodal generateContent with automatic quota failover:
  * gemini-4-hydrogen -> gemini-3.5-flash-lite.
@@ -156,6 +209,7 @@ export async function generateTextContent(
       return await ai.models.generateContent({
         ...params,
         model: GEMINI_MODELS.text,
+        config: adaptConfigForPrimaryModel(params.config),
       });
     } catch (primaryErr) {
       const { retryable, isDailyQuota } = isQuotaOrAvailabilityError(primaryErr);

@@ -41,7 +41,15 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
       const isDark = document.documentElement.classList.contains('dark');
       const liveAmp = muted && status === 'listening' ? 0 : Math.min(1, Math.max(0, levelRef.current));
 
-      phase += reducedMotion ? 0.01 : status === 'speaking' ? 0.11 : status === 'thinking' ? 0.08 : 0.05;
+      phase += reducedMotion
+        ? 0.01
+        : status === 'speaking'
+          ? 0.11
+          : status === 'thinking' || status === 'understanding'
+            ? 0.08
+            : status === 'reconnecting'
+              ? 0.07
+              : 0.05;
 
       const gap = w / (barCount * 1.9);
       const barWidth = Math.max(2 * dpr, (w - gap * (barCount - 1)) / barCount);
@@ -58,7 +66,10 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
         grad.addColorStop(0, isDark ? '#14B8A6' : '#0F766E');
         grad.addColorStop(0.5, isDark ? '#2DD4BF' : '#0D9488');
         grad.addColorStop(1, isDark ? '#14B8A6' : '#0F766E');
-      } else if (status === 'thinking' || status === 'connecting') {
+      } else if (status === 'reconnecting') {
+        grad.addColorStop(0, isDark ? '#F59E0B' : '#D97706');
+        grad.addColorStop(1, isDark ? '#FBBF24' : '#F59E0B');
+      } else if (status === 'thinking' || status === 'understanding' || status === 'connecting') {
         grad.addColorStop(0, isDark ? '#5EEAD4' : '#0D9488');
         grad.addColorStop(1, isDark ? '#38BDF8' : '#0284C7');
       } else {
@@ -82,7 +93,12 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ status, levelRef, 
           const waveB = Math.cos(phase * 0.85 - i * 0.25) * 0.5 + 0.5;
           const energy = Math.max(0.24, liveAmp);
           target = 0.1 + envelope * energy * (0.35 + 0.65 * waveA * waveB);
-        } else if (status === 'thinking' || status === 'connecting') {
+        } else if (
+          status === 'thinking' ||
+          status === 'understanding' ||
+          status === 'connecting' ||
+          status === 'reconnecting'
+        ) {
           const pulse = Math.sin(phase * 1.4 - i * 0.35) * 0.5 + 0.5;
           target = 0.08 + envelope * (0.1 + 0.2 * pulse);
         } else {

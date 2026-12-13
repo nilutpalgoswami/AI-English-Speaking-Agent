@@ -4,7 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { LiveServerMessage, Modality } from '@google/genai';
+import { LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
 import {
   buildTutorSystemInstruction,
   createApiRouter,
@@ -71,12 +71,12 @@ async function createServer() {
       return;
     }
 
-    // Keep WebSocket alive across proxies during quiet thinking pauses
+    // Keep WebSocket alive across mobile proxies during quiet thinking pauses
     const pingTimer = setInterval(() => {
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.ping();
       }
-    }, 25_000);
+    }, 20_000);
 
     clientWs.on('message', async (raw) => {
       try {
@@ -86,6 +86,7 @@ async function createServer() {
           level?: string;
           topic?: string;
           mode?: string;
+          coachingMode?: 'instant' | 'flow';
           voiceName?: string;
           speechSpeed?: number;
           assameseHelp?: boolean;
@@ -95,9 +96,18 @@ async function createServer() {
           lessonConcept?: string;
           commonMistakes?: string[];
           learnerName?: string;
+          isReconnect?: boolean;
+          previousTurns?: { speaker: 'user' | 'ai'; text: string }[];
+          ts?: number;
         };
 
+        if (msg.type === 'ping') {
+          safeSend({ type: 'pong', ts: msg.ts ?? Date.now() });
+          return;
+        }
+
         if (msg.type === 'setup') {
+          const setupStartedAt = Date.now();
           if (liveSession) {
             try {
               liveSession.close();
@@ -108,10 +118,12 @@ async function createServer() {
           }
 
           const normLevel = normalizeServerLevel(msg.level);
+          const coachingMode = msg.coachingMode === 'flow' ? 'flow' : 'instant';
           const systemInstruction = buildTutorSystemInstruction({
             level: normLevel,
             topic: msg.topic || 'Daily Life',
             mode: msg.mode || 'conversation',
+            coachingMode,
             assameseHelp: msg.assameseHelp !== false,
             interviewRole: msg.interviewRole,
             challengePrompt: msg.challengePrompt,
@@ -126,6 +138,7 @@ async function createServer() {
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               speechConfig: {
@@ -181,21 +194,59 @@ async function createServer() {
           }
 
           liveSession = session;
-          safeSend({ type: 'connected' });
+          safeSend({
+            type: 'connected',
+            setupMs: Date.now() - setupStartedAt,
+            reconnected: Boolean(msg.isReconnect),
+          });
 
-          // Trigger warm spoken greeting immediately
-          session.sendClientContent({
-            turns: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly in natural spoken English suited for ${normLevel} on "${msg.topic || 'Daily Life'}", and ask one friendly opening question so they can start speaking immediately.`,
-                  },
-                ],
-              },
-            ],
-            turnComplete: true,
+          if (msg.isReconnect && Array.isArray(msg.previousTurns) && msg.previousTurns.length > 0) {
+            // Seamlessly restore recent conversation memory on reconnect without re-greeting
+            const recentSummary = msg.previousTurns
+              .slice(-8)
+              .map((t) => `${t.speaker === 'user' ? 'Learner' : 'Coach'}: ${t.text}`)
+              .join('\n');
+            session.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `[Session reconnected silently. Do not greet again. Continue naturally from this recent conversation when the learner speaks next:\n${recentSummary}]`,
+                    },
+                  ],
+                },
+              ],
+              turnComplete: false,
+            });
+          } else {
+            // Trigger concise warm spoken greeting immediately
+            session.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly in 1-2 short natural spoken English sentences suited for ${normLevel} on "${msg.topic || 'Daily Life'}", and end with one easy question so they can speak immediately.`,
+                    },
+                  ],
+                },
+              ],
+              turnComplete: true,
+            });
+          }
+          return;
+        }
+
+        if (msg.type === 'contextUpdate' && liveSession) {
+          const nextMode = msg.coachingMode === 'flow' ? 'flow' : 'instant';
+          const instruction =
+            nextMode === 'flow'
+              ? '[Coaching Update] Switch to FLOW MODE: prioritize smooth, uninterrupted conversation. Do NOT pause to correct grammar aloud unless the meaning is completely unclear. Keep replies warm, natural, and concise (2 short sentences + 1 engaging question).'
+              : '[Coaching Update] Switch to INSTANT COACH MODE: if the learner makes a meaningful grammar mistake, gently model one short natural correction, invite them to say it once, and continue with 1 engaging question.';
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: instruction }] }],
+            turnComplete: false,
           });
           return;
         }
@@ -204,6 +255,11 @@ async function createServer() {
           liveSession.sendRealtimeInput({
             audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
           });
+          return;
+        }
+
+        if (msg.type === 'audioStreamEnd' && liveSession) {
+          liveSession.sendRealtimeInput({ audioStreamEnd: true });
           return;
         }
 
@@ -220,7 +276,7 @@ async function createServer() {
         console.error('[Live WS Error]', message);
         safeSend({
           type: 'error',
-          message: 'Live Voice session could not connect. Switching to Continuous Voice mode.',
+          message: 'Live Voice session could not connect. Switching to Fast Voice mode.',
         });
       }
     });

@@ -25,6 +25,7 @@ import {
   LEARNING_LEVELS,
 } from '../data/curriculum';
 import {
+  CoachingMode,
   ConversationEngineMode,
   EnglishCorrection,
   LearningLevel,
@@ -34,6 +35,7 @@ import {
   SuggestedVocab,
   TranscriptMessage,
   UserProfile,
+  VoicePlaybackPreference,
   VoiceStatus,
 } from '../types';
 import { getTodayDateString } from '../services/storageService';
@@ -41,14 +43,20 @@ import { safeApiFetch } from '../utils/apiClient';
 import {
   blobToBase64,
   float32ToPcm16Base64,
+  getSharedOutputAudioContext,
+  hasDeviceEnglishVoice,
   pcm16Base64ToFloat32,
   pcmBase64ChunksToWavBase64,
+  pickBestRecorderOptions,
   playBase64Audio,
+  playStreamingTTS,
   resampleFloat32,
   speakAssameseWithFallback,
-  speakTextWithTTS,
+  speakWithDeviceEnglishVoice,
   stopActiveAudioPlayback,
+  unlockAudioOutputContext,
 } from '../utils/audioUtils';
+import { createTurnPerfTracker } from '../utils/perfMonitor';
 import { AudioWaveform } from './AudioWaveform';
 
 interface SpeakingRoomProps {
@@ -80,14 +88,36 @@ interface SpeakingRoomProps {
 }
 
 interface ConverseApiResponse {
+  heardTranscript?: string;
+  noSpeechDetected?: boolean;
   spokenReply: string;
   assameseHelper?: string;
   assameseScript?: string;
   correction?: EnglishCorrection;
   suggestedVocab?: SuggestedVocab & { include?: boolean };
+  serverTiming?: {
+    geminiMs?: number;
+    singlePassAudio?: boolean;
+  };
+}
+
+interface GuidedTurnRequest {
+  userText?: string;
+  audioBase64?: string;
+  mimeType?: string;
+  isGreeting?: boolean;
+  topicOverride?: string;
+  micDurationMs?: number;
+  audioBytes?: number;
+  audioEncodeMs?: number;
 }
 
 const LIVE_CONNECT_TIMEOUT_MS = 8000;
+const MAX_LIVE_RECONNECT_ATTEMPTS = 3;
+const VAD_CALIBRATION_MS = 350;
+const VAD_SILENCE_TIMEOUT_MS = 2000;
+const VAD_MAX_RECORDING_MS = 30000;
+const VAD_REQUIRED_SPEECH_FRAMES = 3;
 
 function getTimeOfDayGreeting(): string {
   const hour = new Date().getHours();
@@ -114,6 +144,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 }) => {
   const [serverHealth, setServerHealth] = useState<ServerHealthInfo | null>(null);
   const [engineMode, setEngineMode] = useState<ConversationEngineMode>('continuous');
+  const [coachingMode, setCoachingMode] = useState<CoachingMode>('instant');
+  const [voicePlayback, setVoicePlayback] = useState<VoicePlaybackPreference>('gemini-stream');
+  const [showFlowReview, setShowFlowReview] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [muted, setMuted] = useState(false);
@@ -131,31 +164,38 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const [savedWordSet, setSavedWordSet] = useState<Record<string, boolean>>({});
   const [lastAiAudio, setLastAiAudio] = useState<{ base64: string; mimeType: string; text: string } | null>(null);
 
-  // Refs to prevent stale closures & duplicate mic sessions
+  // Refs to prevent stale closures & duplicate mic/API sessions
   const isActiveRef = useRef(false);
   const isStartingRef = useRef(false);
+  const turnInFlightRef = useRef(false);
   const mutedRef = useRef(false);
   const pausedRef = useRef(false);
   const statusRef = useRef<VoiceStatus>('idle');
   const engineModeRef = useRef<ConversationEngineMode>('continuous');
+  const coachingModeRef = useRef<CoachingMode>('instant');
+  const voicePlaybackRef = useRef<VoicePlaybackPreference>('gemini-stream');
   const audioLevelRef = useRef(0);
   const sessionStartMsRef = useRef<number>(0);
   const messagesRef = useRef<TranscriptMessage[]>([]);
   const prevMessageCountRef = useRef<number>(0);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const sendGuidedTurnRef = useRef<(userText: string, isGreeting?: boolean, topicOverride?: string) => Promise<void>>(
-    async () => {}
-  );
+  const sendGuidedTurnRef = useRef<(req: GuidedTurnRequest) => Promise<void>>(async () => {});
   const startContinuousCycleRef = useRef<() => Promise<void>>(async () => {});
+  const startLiveSessionRef = useRef<
+    (topicOverride?: string, opts?: { isReconnect?: boolean }) => Promise<void>
+  >(async () => {});
 
   // Live API WebSocket & Audio refs
   const wsRef = useRef<WebSocket | null>(null);
   const wsConnectTimeoutRef = useRef<number | null>(null);
+  const liveReconnectTimerRef = useRef<number | null>(null);
+  const liveHeartbeatTimerRef = useRef<number | null>(null);
+  const liveReconnectAttemptsRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
-  const outputCtxRef = useRef<AudioContext | null>(null);
+  const muteGainRef = useRef<GainNode | null>(null);
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const liveAiChunksRef = useRef<string[]>([]);
@@ -169,6 +209,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const vadAnalyserRef = useRef<AnalyserNode | null>(null);
   const vadSpeechStartedRef = useRef(false);
   const vadLastLoudTimeRef = useRef(0);
+  const vadRecordStartMsRef = useRef(0);
+  const vadNoiseFloorRef = useRef(0.012);
+  const vadConsecutiveSpeechRef = useRef(0);
   const manualStopSubmitRef = useRef(false);
 
   // Pre-check backend capabilities (/api/health)
@@ -220,6 +263,14 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     engineModeRef.current = engineMode;
   }, [engineMode]);
 
+  useEffect(() => {
+    coachingModeRef.current = coachingMode;
+  }, [coachingMode]);
+
+  useEffect(() => {
+    voicePlaybackRef.current = voicePlayback;
+  }, [voicePlayback]);
+
   // INTERNAL container scroll ONLY when a new message is appended during a conversation
   // Never calls scrollIntoView() and NEVER scrolls the window on page load!
   useEffect(() => {
@@ -241,90 +292,111 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     return () => window.clearInterval(interval);
   }, [isActive]);
 
-  const clearLiveConnectTimeout = useCallback(() => {
+  const clearLiveTimers = useCallback(() => {
     if (wsConnectTimeoutRef.current !== null) {
       window.clearTimeout(wsConnectTimeoutRef.current);
       wsConnectTimeoutRef.current = null;
+    }
+    if (liveReconnectTimerRef.current !== null) {
+      window.clearTimeout(liveReconnectTimerRef.current);
+      liveReconnectTimerRef.current = null;
+    }
+    if (liveHeartbeatTimerRef.current !== null) {
+      window.clearInterval(liveHeartbeatTimerRef.current);
+      liveHeartbeatTimerRef.current = null;
     }
   }, []);
 
   const stopLivePlaybackQueue = useCallback(() => {
     activeSourcesRef.current.forEach((src) => {
       try {
+        src.onended = null;
         src.stop();
+        src.disconnect();
       } catch {
         // already stopped
       }
     });
     activeSourcesRef.current = [];
-    if (outputCtxRef.current) {
-      nextPlayTimeRef.current = outputCtxRef.current.currentTime;
+    const ctx = getSharedOutputAudioContext();
+    if (ctx) {
+      nextPlayTimeRef.current = ctx.currentTime;
     }
   }, []);
 
-  const cleanupAudioAndSockets = useCallback(() => {
-    clearLiveConnectTimeout();
-    isStartingRef.current = false;
+  const cleanupAudioAndSockets = useCallback(
+    (options: { keepMicStream?: boolean } = {}) => {
+      clearLiveTimers();
+      isStartingRef.current = false;
+      turnInFlightRef.current = false;
 
-    if (vadRafRef.current) {
-      cancelAnimationFrame(vadRafRef.current);
-      vadRafRef.current = null;
-    }
-    if (guidedRecorderRef.current && guidedRecorderRef.current.state !== 'inactive') {
-      try {
-        guidedRecorderRef.current.onstop = null;
-        guidedRecorderRef.current.stop();
-      } catch {
-        // ignore
+      if (vadRafRef.current) {
+        cancelAnimationFrame(vadRafRef.current);
+        vadRafRef.current = null;
       }
-    }
-    guidedRecorderRef.current = null;
-    vadAnalyserRef.current = null;
-    setIsTapRecording(false);
-
-    if (processorRef.current) {
-      try {
-        processorRef.current.onaudioprocess = null;
-        processorRef.current.disconnect();
-      } catch {
-        // ignore
-      }
-      processorRef.current = null;
-    }
-
-    if (inputCtxRef.current) {
-      inputCtxRef.current.close().catch(() => {});
-      inputCtxRef.current = null;
-    }
-
-    stopLivePlaybackQueue();
-    if (outputCtxRef.current) {
-      outputCtxRef.current.close().catch(() => {});
-      outputCtxRef.current = null;
-    }
-
-    if (micStreamRef.current) {
-      micStreamRef.current.getTracks().forEach((t) => t.stop());
-      micStreamRef.current = null;
-    }
-
-    if (wsRef.current) {
-      try {
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'stop' }));
+      if (guidedRecorderRef.current && guidedRecorderRef.current.state !== 'inactive') {
+        try {
+          guidedRecorderRef.current.onstop = null;
+          guidedRecorderRef.current.stop();
+        } catch {
+          // ignore
         }
-        wsRef.current.onclose = null;
-        wsRef.current.onerror = null;
-        wsRef.current.close();
-      } catch {
-        // ignore
       }
-      wsRef.current = null;
-    }
+      guidedRecorderRef.current = null;
+      vadAnalyserRef.current = null;
+      setIsTapRecording(false);
 
-    stopActiveAudioPlayback();
-    audioLevelRef.current = 0;
-  }, [clearLiveConnectTimeout, stopLivePlaybackQueue]);
+      if (processorRef.current) {
+        try {
+          processorRef.current.onaudioprocess = null;
+          processorRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        processorRef.current = null;
+      }
+
+      if (muteGainRef.current) {
+        try {
+          muteGainRef.current.disconnect();
+        } catch {
+          // ignore
+        }
+        muteGainRef.current = null;
+      }
+
+      if (inputCtxRef.current) {
+        inputCtxRef.current.close().catch(() => {});
+        inputCtxRef.current = null;
+      }
+
+      stopLivePlaybackQueue();
+
+      if (!options.keepMicStream && micStreamRef.current) {
+        micStreamRef.current.getTracks().forEach((t) => t.stop());
+        micStreamRef.current = null;
+      }
+
+      if (wsRef.current) {
+        try {
+          wsRef.current.onclose = null;
+          wsRef.current.onerror = null;
+          wsRef.current.onmessage = null;
+          if (wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'stop' }));
+          }
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
+
+      stopActiveAudioPlayback();
+      audioLevelRef.current = 0;
+    },
+    [clearLiveTimers, stopLivePlaybackQueue]
+  );
 
   useEffect(() => {
     return () => {
@@ -362,15 +434,12 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     [profile.level, profile.assameseHelp, onRecordMistake]
   );
 
-  // Schedule 24kHz PCM audio chunk from Gemini Live API without gaps
+  // Schedule 24kHz PCM audio chunk from Gemini Live API through the pre-unlocked AudioContext
   const scheduleLiveAudioChunk = useCallback(
     (base64Pcm: string) => {
       if (pausedRef.current) return;
-      if (!outputCtxRef.current) {
-        outputCtxRef.current = new AudioContext({ sampleRate: 24000 });
-        nextPlayTimeRef.current = outputCtxRef.current.currentTime;
-      }
-      const ctx = outputCtxRef.current;
+      const ctx = getSharedOutputAudioContext();
+      if (!ctx) return;
       if (ctx.state === 'suspended') {
         void ctx.resume();
       }
@@ -393,7 +462,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       source.playbackRate.value = Math.min(1.25, Math.max(0.8, profile.speechSpeed));
       source.connect(ctx.destination);
 
-      const startTime = Math.max(ctx.currentTime + 0.02, nextPlayTimeRef.current);
+      const startTime = Math.max(ctx.currentTime + 0.015, nextPlayTimeRef.current);
       source.start(startTime);
       nextPlayTimeRef.current = startTime + buffer.duration / source.playbackRate.value;
 
@@ -429,41 +498,40 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     return stream;
   }, []);
 
-  // Transcribe recorded voice clip via /api/transcribe -> sendGuidedTurnRef
-  const transcribeAndSendBlob = useCallback(async (blob: Blob, mimeType: string) => {
-    setStatus('thinking');
-    setLiveSubtitle('Listening carefully to what you said...');
-    try {
-      const audioBase64 = await blobToBase64(blob);
-      const trData = await safeApiFetch<{ transcript?: string }>('/api/transcribe', {
-        method: 'POST',
-        body: { audioBase64, mimeType },
-        timeoutMs: 25000,
-      });
+  // Single-pass multimodal audio turn: encodes compact Opus blob -> sends directly to /api/converse
+  const sendAudioSinglePass = useCallback(
+    async (blob: Blob, mimeType: string, micDurationMs: number) => {
+      if (turnInFlightRef.current) return;
+      setStatus('understanding');
+      setLiveSubtitle('Understanding what you said...');
+      try {
+        const encodeStart = performance.now();
+        const audioBase64 = await blobToBase64(blob);
+        const audioEncodeMs = Math.round(performance.now() - encodeStart);
 
-      const spokenText = (trData.transcript || '').trim();
-      if (!spokenText) {
-        setLiveSubtitle('I could not hear words clearly — please speak again a little closer to your microphone.');
+        await sendGuidedTurnRef.current({
+          audioBase64,
+          mimeType,
+          isGreeting: false,
+          micDurationMs,
+          audioBytes: blob.size,
+          audioEncodeMs,
+        });
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Voice processing failed. Please speak again.');
         setStatus('listening');
         if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
-          void startContinuousCycleRef.current();
+          window.setTimeout(() => void startContinuousCycleRef.current(), 1200);
         }
-        return;
       }
+    },
+    []
+  );
 
-      await sendGuidedTurnRef.current(spokenText, false);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Voice processing failed. Please speak again.');
-      setStatus('listening');
-      if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
-        window.setTimeout(() => void startContinuousCycleRef.current(), 1500);
-      }
-    }
-  }, []);
-
-  // ---------- CONTINUOUS VOICE PIPELINE (Hands-Free Auto-VAD) ----------
+  // ---------- CONTINUOUS VOICE PIPELINE (Adaptive Ambient-Noise-Floor VAD) ----------
   const startContinuousListeningCycle = useCallback(async () => {
     if (!isActiveRef.current || engineModeRef.current !== 'continuous') return;
+    if (turnInFlightRef.current || statusRef.current === 'speaking') return;
     if (mutedRef.current || pausedRef.current) {
       setStatus('listening');
       return;
@@ -485,12 +553,17 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       source.connect(analyser);
       vadAnalyserRef.current = analyser;
 
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const recorderOpts = pickBestRecorderOptions();
+      const recorder = new MediaRecorder(stream, recorderOpts);
+      const effectiveMime = recorder.mimeType || recorderOpts.mimeType || 'audio/webm';
       guidedChunksRef.current = [];
       vadSpeechStartedRef.current = false;
+      vadConsecutiveSpeechRef.current = 0;
+      vadNoiseFloorRef.current = 0.012;
       manualStopSubmitRef.current = false;
-      vadLastLoudTimeRef.current = Date.now();
+      const cycleStartMs = Date.now();
+      vadRecordStartMsRef.current = cycleStartMs;
+      vadLastLoudTimeRef.current = cycleStartMs;
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) guidedChunksRef.current.push(e.data);
@@ -507,22 +580,27 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           return;
         }
 
-        const blob = new Blob(guidedChunksRef.current, { type: mimeType });
-        if (blob.size < 600 || (!vadSpeechStartedRef.current && !manualStopSubmitRef.current)) {
+        const blob = new Blob(guidedChunksRef.current, { type: effectiveMime });
+        const micDurationMs = Math.max(0, Date.now() - vadRecordStartMsRef.current);
+
+        if (blob.size < 650 || (!vadSpeechStartedRef.current && !manualStopSubmitRef.current)) {
           if (isActiveRef.current && !mutedRef.current && !pausedRef.current) {
             window.setTimeout(() => void startContinuousCycleRef.current(), 250);
           }
           return;
         }
 
-        await transcribeAndSendBlob(blob, mimeType);
+        await sendAudioSinglePass(blob, effectiveMime, micDurationMs);
       };
 
-      recorder.start(250);
+      recorder.start(200);
       guidedRecorderRef.current = recorder;
       setStatus('listening');
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
+      let noiseSamplesSum = 0;
+      let noiseSamplesCount = 0;
+
       const detectLoop = () => {
         if (
           !isActiveRef.current ||
@@ -532,6 +610,15 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         ) {
           return;
         }
+
+        // Safety: never capture AI speaker playback
+        if (statusRef.current === 'speaking') {
+          vadSpeechStartedRef.current = false;
+          manualStopSubmitRef.current = false;
+          guidedRecorderRef.current?.stop();
+          return;
+        }
+
         vadAnalyserRef.current.getByteTimeDomainData(dataArray);
         let sumSq = 0;
         for (let i = 0; i < dataArray.length; i++) {
@@ -542,12 +629,41 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         audioLevelRef.current = mutedRef.current || pausedRef.current ? 0 : Math.min(1, rms * 5.2);
 
         const now = Date.now();
-        if (!mutedRef.current && !pausedRef.current && rms > 0.022) {
-          vadSpeechStartedRef.current = true;
-          vadLastLoudTimeRef.current = now;
-        } else if (vadSpeechStartedRef.current && now - vadLastLoudTimeRef.current > 1650) {
-          guidedRecorderRef.current?.stop();
-          return;
+        const elapsedInCycle = now - cycleStartMs;
+
+        // First 350ms: measure ambient room noise floor so fans/traffic don't falsely trigger
+        if (elapsedInCycle < VAD_CALIBRATION_MS && !vadSpeechStartedRef.current) {
+          noiseSamplesSum += rms;
+          noiseSamplesCount += 1;
+          vadNoiseFloorRef.current = noiseSamplesSum / Math.max(1, noiseSamplesCount);
+        }
+
+        const adaptiveThreshold = Math.max(0.018, Math.min(0.085, vadNoiseFloorRef.current * 2.5));
+
+        if (!mutedRef.current && !pausedRef.current) {
+          if (rms > adaptiveThreshold) {
+            vadConsecutiveSpeechRef.current += 1;
+            if (vadConsecutiveSpeechRef.current >= VAD_REQUIRED_SPEECH_FRAMES) {
+              if (!vadSpeechStartedRef.current) {
+                vadSpeechStartedRef.current = true;
+                vadRecordStartMsRef.current = now;
+              }
+              vadLastLoudTimeRef.current = now;
+            }
+          } else {
+            vadConsecutiveSpeechRef.current = 0;
+            // Allow natural ~2.0 second thinking pause before ending utterance
+            if (vadSpeechStartedRef.current && now - vadLastLoudTimeRef.current > VAD_SILENCE_TIMEOUT_MS) {
+              guidedRecorderRef.current?.stop();
+              return;
+            }
+          }
+
+          // Cap very long recordings at 30s to keep payload fast and responsive
+          if (vadSpeechStartedRef.current && now - vadRecordStartMsRef.current > VAD_MAX_RECORDING_MS) {
+            guidedRecorderRef.current?.stop();
+            return;
+          }
         }
 
         vadRafRef.current = requestAnimationFrame(detectLoop);
@@ -559,7 +675,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       );
       setStatus('error');
     }
-  }, [ensureMicStream, transcribeAndSendBlob]);
+  }, [ensureMicStream, sendAudioSinglePass]);
 
   useEffect(() => {
     startContinuousCycleRef.current = startContinuousListeningCycle;
@@ -567,7 +683,14 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
   // ---------- TAP-TO-TALK RECORDING ----------
   const handleTapToTalkToggle = useCallback(async () => {
-    if (statusRef.current === 'thinking' || statusRef.current === 'speaking') {
+    // Synchronously unlock audio output on user tap (Android Chrome / Safari requirement)
+    unlockAudioOutputContext();
+
+    if (
+      statusRef.current === 'thinking' ||
+      statusRef.current === 'understanding' ||
+      statusRef.current === 'speaking'
+    ) {
       stopActiveAudioPlayback();
     }
 
@@ -580,6 +703,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       return;
     }
 
+    if (turnInFlightRef.current) return;
+
     setErrorBanner(null);
     if (!isActiveRef.current) {
       sessionStartMsRef.current = Date.now();
@@ -589,9 +714,11 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
     try {
       const stream = await ensureMicStream();
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const recorderOpts = pickBestRecorderOptions();
+      const recorder = new MediaRecorder(stream, recorderOpts);
+      const effectiveMime = recorder.mimeType || recorderOpts.mimeType || 'audio/webm';
       guidedChunksRef.current = [];
+      const startedAt = Date.now();
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) guidedChunksRef.current.push(e.data);
@@ -599,13 +726,13 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       recorder.onstop = async () => {
         setIsTapRecording(false);
         audioLevelRef.current = 0;
-        const blob = new Blob(guidedChunksRef.current, { type: mimeType });
+        const blob = new Blob(guidedChunksRef.current, { type: effectiveMime });
         if (blob.size < 450) {
           setLiveSubtitle('Tap the microphone, speak your sentence clearly, then tap Stop to hear your coach.');
           setStatus('listening');
           return;
         }
-        await transcribeAndSendBlob(blob, mimeType);
+        await sendAudioSinglePass(blob, effectiveMime, Date.now() - startedAt);
       };
 
       recorder.start(200);
@@ -618,40 +745,63 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       setErrorBanner('Microphone permission is required for voice practice. Allow microphone access and tap again.');
       setStatus('error');
     }
-  }, [ensureMicStream, isTapRecording, transcribeAndSendBlob]);
+  }, [ensureMicStream, isTapRecording, sendAudioSinglePass]);
 
-  // ---------- SEND VOICE TURN (Continuous & Tap-to-Talk) ----------
+  // ---------- SEND VOICE TURN (Single-Pass Multimodal + Streaming TTS) ----------
   const sendGuidedTurn = useCallback(
-    async (userText: string, isGreeting = false, topicOverride?: string) => {
+    async ({
+      userText = '',
+      audioBase64,
+      mimeType,
+      isGreeting = false,
+      topicOverride,
+      micDurationMs,
+      audioBytes,
+      audioEncodeMs,
+    }: GuidedTurnRequest) => {
+      if (turnInFlightRef.current) return;
+      turnInFlightRef.current = true;
+
+      // Cancel any stale audio immediately when a new turn begins
+      stopActiveAudioPlayback();
+
+      const useDeviceVoice = voicePlaybackRef.current === 'device-fast' && hasDeviceEnglishVoice();
+      const perf = createTurnPerfTracker(
+        audioBase64 ? (useDeviceVoice ? 'single-pass-device' : 'single-pass-stream') : 'text-stream'
+      );
+      perf.mark({ micDurationMs, audioBytes, audioEncodeMs });
+      const turnStartPerf = performance.now();
+
       setErrorBanner(null);
       setAudioNotice(null);
-      setStatus('thinking');
+      setStatus(audioBase64 ? 'understanding' : 'thinking');
 
       const userMsgId = `u_${Date.now()}`;
-      if (!isGreeting) {
-        const userMsg: TranscriptMessage = {
-          id: userMsgId,
-          role: 'user',
-          text: userText,
-          timestamp: Date.now(),
-        };
-        setMessages((prev) => [...prev, userMsg]);
+      if (!isGreeting && userText) {
+        setMessages((prev) => [
+          ...prev,
+          { id: userMsgId, role: 'user', text: userText, timestamp: Date.now() },
+        ]);
       }
 
       try {
-        const historyPayload = messagesRef.current.slice(-12).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-10).map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
+        const reqStart = performance.now();
         const data = await safeApiFetch<ConverseApiResponse>('/api/converse', {
           method: 'POST',
           body: {
             userMessage: userText,
+            audioBase64,
+            mimeType,
             history: historyPayload,
             level: profile.level,
             topic: topicOverride || topic,
             mode: sessionMode,
+            coachingMode: coachingModeRef.current,
             assameseHelp: profile.assameseHelp,
             interviewRole,
             challengePrompt,
@@ -662,18 +812,52 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             learnerName: learnerFirstName,
             isGreeting,
           },
-          timeoutMs: 30000,
+          timeoutMs: 25000,
         });
 
-        if (!data.spokenReply) {
-          throw new Error('SpeakUp AI returned an empty reply. Please try speaking again.');
+        const networkRttMs = Math.round(performance.now() - reqStart);
+        perf.mark({
+          networkRttMs,
+          serverGeminiMs: data.serverTiming?.geminiMs,
+        });
+
+        if (data.noSpeechDetected && !isGreeting) {
+          setLiveSubtitle('I did not hear speech clearly — please speak a little closer to your microphone.');
+          perf.finish({ note: 'no-speech-detected' });
+          turnInFlightRef.current = false;
+          setStatus('listening');
+          if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
+            void startContinuousCycleRef.current();
+          }
+          return;
         }
 
-        if (!isGreeting && data.correction?.hasMistake) {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === userMsgId ? { ...m, correction: data.correction } : m))
-          );
-          if (data.correction.mistakeCategory) {
+        if (!data.spokenReply) {
+          throw new Error('SpeakUp AI did not generate a reply for this turn. Please speak again.');
+        }
+
+        const spokenByLearner = (data.heardTranscript || userText || '').trim();
+
+        // Append verbatim learner transcript + optional correction
+        if (!isGreeting && spokenByLearner) {
+          if (audioBase64) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: userMsgId,
+                role: 'user',
+                text: spokenByLearner,
+                timestamp: Date.now(),
+                correction: data.correction?.hasMistake ? data.correction : undefined,
+              },
+            ]);
+          } else if (data.correction?.hasMistake) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === userMsgId ? { ...m, correction: data.correction } : m))
+            );
+          }
+
+          if (data.correction?.hasMistake && data.correction.mistakeCategory) {
             onRecordMistake(data.correction.mistakeCategory);
           }
         }
@@ -691,25 +875,53 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         setMessages((prev) => [...prev, aiMsg]);
         setLiveSubtitle(data.spokenReply);
 
-        // Speak reply aloud with real Gemini TTS
-        if (!pausedRef.current) {
-          setStatus('speaking');
-          audioLevelRef.current = 0.52;
+        // Stream reply voice immediately without blocking on full audio generation
+        if (!pausedRef.current && isActiveRef.current) {
+          setStatus('thinking');
           try {
-            const ttsRes = await speakTextWithTTS(data.spokenReply, {
-              voiceName: profile.preferredVoice,
-              level: profile.level,
-              speechSpeed: profile.speechSpeed,
-              language: 'english',
-            });
-            setLastAiAudio({ base64: ttsRes.audioBase64, mimeType: ttsRes.mimeType, text: data.spokenReply });
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === aiMsgId
-                  ? { ...m, audioBase64: ttsRes.audioBase64, audioMimeType: ttsRes.mimeType }
-                  : m
-              )
-            );
+            if (useDeviceVoice) {
+              await speakWithDeviceEnglishVoice(data.spokenReply, {
+                speechSpeed: profile.speechSpeed,
+                onPlaybackStart: () => {
+                  setStatus('speaking');
+                  audioLevelRef.current = 0.5;
+                  perf.mark({ firstAudioPlayMs: Math.round(performance.now() - turnStartPerf) });
+                },
+              });
+            } else {
+              const ttsRes = await playStreamingTTS(data.spokenReply, {
+                voiceName: profile.preferredVoice,
+                level: profile.level,
+                speechSpeed: profile.speechSpeed,
+                language: 'english',
+                allowDeviceFallback: true,
+                onPlaybackStart: (firstChunkMs) => {
+                  setStatus('speaking');
+                  perf.mark({
+                    firstAudioChunkMs: firstChunkMs,
+                    firstAudioPlayMs: Math.round(performance.now() - turnStartPerf),
+                  });
+                },
+                onEnergy: (rms) => {
+                  audioLevelRef.current = rms;
+                },
+              });
+
+              if (ttsRes.audioBase64) {
+                setLastAiAudio({
+                  base64: ttsRes.audioBase64,
+                  mimeType: ttsRes.mimeType,
+                  text: data.spokenReply,
+                });
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === aiMsgId
+                      ? { ...m, audioBase64: ttsRes.audioBase64, audioMimeType: ttsRes.mimeType }
+                      : m
+                  )
+                );
+              }
+            }
           } catch (ttsErr) {
             setAudioNotice(
               ttsErr instanceof Error
@@ -719,7 +931,10 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           }
         }
 
+        perf.finish();
         audioLevelRef.current = 0;
+        turnInFlightRef.current = false;
+
         if (isActiveRef.current && engineModeRef.current === 'continuous' && !pausedRef.current && !mutedRef.current) {
           void startContinuousCycleRef.current();
         } else if (isActiveRef.current) {
@@ -728,6 +943,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           setStatus('idle');
         }
       } catch (err) {
+        perf.finish({ note: err instanceof Error ? err.message : 'error' });
+        turnInFlightRef.current = false;
         setErrorBanner(
           err instanceof Error ? err.message : 'Something went wrong during the voice conversation.'
         );
@@ -757,41 +974,57 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     sendGuidedTurnRef.current = sendGuidedTurn;
   }, [sendGuidedTurn]);
 
-  // ---------- FALLBACK FROM LIVE TO CONTINUOUS MODE ----------
+  // ---------- FALLBACK FROM LIVE TO FAST SINGLE-PASS CONTINUOUS MODE ----------
   const fallbackFromLiveToContinuous = useCallback(
-    (reason: string, topicOverride?: string) => {
-      cleanupAudioAndSockets();
+    (reason: string, topicOverride?: string, preserveExisting = false) => {
+      cleanupAudioAndSockets({ keepMicStream: true });
+      liveReconnectAttemptsRef.current = 0;
       setEngineMode('continuous');
       engineModeRef.current = 'continuous';
       setAudioNotice(reason);
       if (isActiveRef.current) {
-        setLiveSubtitle('Switched to Continuous Voice Mode — SpeakUp AI is greeting you...');
-        void sendGuidedTurnRef.current('', true, topicOverride);
+        if (preserveExisting && messagesRef.current.length > 0) {
+          setLiveSubtitle('Switched seamlessly to Fast Continuous Voice — keep speaking anytime.');
+          setStatus('listening');
+          void startContinuousCycleRef.current();
+        } else {
+          setLiveSubtitle('Switched to Fast Continuous Voice — SpeakUp AI is greeting you...');
+          void sendGuidedTurnRef.current({ isGreeting: true, topicOverride });
+        }
       }
     },
     [cleanupAudioAndSockets]
   );
 
-  // ---------- START LIVE API VOICE CONVERSATION ----------
+  // ---------- START LIVE API VOICE CONVERSATION (with Auto-Reconnect & Barge-In) ----------
   const startLiveSession = useCallback(
-    async (topicOverride?: string) => {
-      setErrorBanner(null);
-      setAudioNotice(null);
+    async (topicOverride?: string, opts: { isReconnect?: boolean } = {}) => {
+      const isReconnect = Boolean(opts.isReconnect);
+      if (!isReconnect) {
+        setErrorBanner(null);
+        setAudioNotice(null);
+        liveReconnectAttemptsRef.current = 0;
+      }
 
       if (serverHealth && !serverHealth.liveSupported) {
         fallbackFromLiveToContinuous(
-          'Using Continuous Hands-Free Voice Mode on serverless hosting.',
-          topicOverride
+          'Fast Single-Pass Voice Mode active (serverless hosting does not support persistent WebSockets).',
+          topicOverride,
+          isReconnect
         );
         return;
       }
 
-      setStatus('connecting');
-      setLiveSubtitle('Connecting to SpeakUp AI Live Voice...');
+      setStatus(isReconnect ? 'reconnecting' : 'connecting');
+      setLiveSubtitle(
+        isReconnect ? 'Reconnecting Live Voice...' : 'Connecting to SpeakUp AI Live Voice...'
+      );
       setLiveUserDraft('');
       liveAiChunksRef.current = [];
       liveAiTranscriptRef.current = '';
       liveUserTranscriptRef.current = '';
+
+      const livePerf = createTurnPerfTracker('live');
 
       try {
         const stream = await ensureMicStream();
@@ -801,24 +1034,35 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         wsRef.current = ws;
 
         let connectedOnce = false;
+        let firstAudioLogged = false;
+        const connectStartPerf = performance.now();
 
-        clearLiveConnectTimeout();
+        clearLiveTimers();
         wsConnectTimeoutRef.current = window.setTimeout(() => {
           if (!connectedOnce && isActiveRef.current) {
             fallbackFromLiveToContinuous(
-              'Live Voice timed out after 8 seconds — switched automatically to Continuous Voice Mode.',
-              topicOverride
+              'Live Voice timed out — switched automatically to Fast Single-Pass Voice Mode.',
+              topicOverride,
+              isReconnect
             );
           }
         }, LIVE_CONNECT_TIMEOUT_MS);
 
         ws.onopen = () => {
+          const previousTurns = isReconnect
+            ? messagesRef.current.slice(-8).map((m) => ({
+                speaker: m.role === 'ai' ? ('ai' as const) : ('user' as const),
+                text: m.text,
+              }))
+            : undefined;
+
           ws.send(
             JSON.stringify({
               type: 'setup',
               level: profile.level,
               topic: topicOverride || topic,
               mode: sessionMode,
+              coachingMode: coachingModeRef.current,
               voiceName: profile.preferredVoice,
               speechSpeed: profile.speechSpeed,
               assameseHelp: profile.assameseHelp,
@@ -828,6 +1072,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               lessonConcept: activeLesson?.conceptSummary,
               commonMistakes: profile.commonMistakes || [],
               learnerName: learnerFirstName,
+              isReconnect,
+              previousTurns,
             })
           );
         };
@@ -839,20 +1085,45 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               data?: string;
               text?: string;
               message?: string;
+              setupMs?: number;
+              reconnected?: boolean;
             };
+
+            if (msg.type === 'pong') return;
 
             if (msg.type === 'connected') {
               connectedOnce = true;
+              liveReconnectAttemptsRef.current = 0;
               isStartingRef.current = false;
-              clearLiveConnectTimeout();
-              setStatus('thinking');
-              setLiveSubtitle('SpeakUp AI is greeting you...');
+              clearLiveTimers();
 
+              livePerf.mark({ wsSetupMs: msg.setupMs ?? Math.round(performance.now() - connectStartPerf) });
+
+              if (msg.reconnected) {
+                setStatus('listening');
+                setLiveSubtitle('Live Voice reconnected — keep speaking!');
+                setAudioNotice(null);
+              } else {
+                setStatus('thinking');
+                setLiveSubtitle('SpeakUp AI is greeting you...');
+              }
+
+              // Client heartbeat every 15s keeps mobile proxies alive
+              liveHeartbeatTimerRef.current = window.setInterval(() => {
+                if (ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+                }
+              }, 15_000);
+
+              // Stream 16kHz PCM in snappy 2048-sample chunks (128ms) through a muted GainNode(0)
               const inputCtx = new AudioContext({ sampleRate: 16000 });
               inputCtxRef.current = inputCtx;
               const source = inputCtx.createMediaStreamSource(stream);
-              const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+              const processor = inputCtx.createScriptProcessor(2048, 1, 1);
+              const zeroGain = inputCtx.createGain();
+              zeroGain.gain.value = 0;
               processorRef.current = processor;
+              muteGainRef.current = zeroGain;
 
               processor.onaudioprocess = (e) => {
                 if (!isActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
@@ -869,6 +1140,11 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
                 if (mutedRef.current || pausedRef.current) return;
 
+                // While AI is speaking, suppress low-energy speaker echo but allow intentional loud barge-in
+                if (statusRef.current === 'speaking' && rms < 0.045) {
+                  return;
+                }
+
                 const pcmFloat =
                   inputCtx.sampleRate === 16000
                     ? rawInput
@@ -878,7 +1154,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               };
 
               source.connect(processor);
-              processor.connect(inputCtx.destination);
+              processor.connect(zeroGain);
+              zeroGain.connect(inputCtx.destination);
               return;
             }
 
@@ -907,6 +1184,13 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             }
 
             if (msg.type === 'audio' && msg.data) {
+              if (!firstAudioLogged) {
+                firstAudioLogged = true;
+                livePerf.finish({
+                  firstAudioPlayMs: Math.round(performance.now() - connectStartPerf),
+                  note: isReconnect ? 'live-reconnected' : 'live-initial-greeting',
+                });
+              }
               if (liveUserTranscriptRef.current.trim()) {
                 const committedUser = liveUserTranscriptRef.current.trim();
                 liveUserTranscriptRef.current = '';
@@ -965,35 +1249,61 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             }
 
             if (msg.type === 'error') {
-              fallbackFromLiveToContinuous(
-                `Live Voice unavailable (${msg.message || 'connection error'}). Switched to Continuous Voice Mode.`,
-                topicOverride
-              );
+              if (connectedOnce && liveReconnectAttemptsRef.current < MAX_LIVE_RECONNECT_ATTEMPTS) {
+                ws.close();
+              } else {
+                fallbackFromLiveToContinuous(
+                  `Live Voice unavailable (${msg.message || 'connection error'}). Switched to Fast Voice Mode.`,
+                  topicOverride,
+                  connectedOnce
+                );
+              }
             }
           } catch {
             // ignore malformed frame
           }
         };
 
-        ws.onerror = () => {
-          if (!connectedOnce && isActiveRef.current) {
+        const handleUnexpectedDrop = (closeReason: string) => {
+          if (!isActiveRef.current || engineModeRef.current !== 'live') return;
+          if (!connectedOnce && !isReconnect) {
+            fallbackFromLiveToContinuous(closeReason, topicOverride, false);
+            return;
+          }
+
+          // Mid-session disconnect: retry with exponential backoff while preserving transcript & mic
+          if (liveReconnectAttemptsRef.current < MAX_LIVE_RECONNECT_ATTEMPTS) {
+            liveReconnectAttemptsRef.current += 1;
+            const attempt = liveReconnectAttemptsRef.current;
+            const delayMs = attempt === 1 ? 800 : attempt === 2 ? 1600 : 3000;
+            cleanupAudioAndSockets({ keepMicStream: true });
+            setStatus('reconnecting');
+            setLiveSubtitle(`Connection paused — reconnecting Live Voice (${attempt}/${MAX_LIVE_RECONNECT_ATTEMPTS})...`);
+            liveReconnectTimerRef.current = window.setTimeout(() => {
+              if (isActiveRef.current && engineModeRef.current === 'live') {
+                void startLiveSessionRef.current(topicOverride, { isReconnect: true });
+              }
+            }, delayMs);
+          } else {
             fallbackFromLiveToContinuous(
-              'Could not open Live Voice WebSocket — switched automatically to Continuous Voice Mode.',
-              topicOverride
+              'Live Voice connection dropped — switched seamlessly to Fast Continuous Voice.',
+              topicOverride,
+              true
             );
           }
         };
 
-        ws.onclose = () => {
+        ws.onerror = () => {
           if (!connectedOnce && isActiveRef.current) {
-            fallbackFromLiveToContinuous(
-              'Live Voice closed before connecting — switched automatically to Continuous Voice Mode.',
-              topicOverride
-            );
+            handleUnexpectedDrop('Could not open Live Voice WebSocket — switched automatically to Fast Voice Mode.');
           }
         };
+
+        ws.onclose = () => {
+          handleUnexpectedDrop('Live Voice closed — switched automatically to Fast Voice Mode.');
+        };
       } catch {
-        clearLiveConnectTimeout();
+        clearLiveTimers();
         isStartingRef.current = false;
         setErrorBanner(
           'Microphone permission is required for voice conversations. Please allow microphone access in your browser settings and tap Start Speaking again.'
@@ -1006,7 +1316,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     [
       serverHealth,
       ensureMicStream,
-      clearLiveConnectTimeout,
+      clearLiveTimers,
+      cleanupAudioAndSockets,
       fallbackFromLiveToContinuous,
       profile.level,
       profile.preferredVoice,
@@ -1026,11 +1337,35 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     ]
   );
 
+  useEffect(() => {
+    startLiveSessionRef.current = startLiveSession;
+  }, [startLiveSession]);
+
+  const handleCoachingModeChange = (nextMode: CoachingMode) => {
+    setCoachingMode(nextMode);
+    coachingModeRef.current = nextMode;
+    if (nextMode === 'instant') {
+      setShowFlowReview(false);
+    }
+    // Seamlessly update live session without tearing down the WebSocket
+    if (
+      isActiveRef.current &&
+      engineModeRef.current === 'live' &&
+      wsRef.current?.readyState === WebSocket.OPEN
+    ) {
+      wsRef.current.send(JSON.stringify({ type: 'contextUpdate', coachingMode: nextMode }));
+    }
+  };
+
   const handleStartConversation = async (topicOverride?: string) => {
     if (isStartingRef.current) return;
+    // CRITICAL: Unlock AudioContext synchronously inside user click/tap gesture (Android Chrome / Safari)
+    unlockAudioOutputContext();
+
     isStartingRef.current = true;
     setErrorBanner(null);
     setAudioNotice(null);
+    setShowFlowReview(false);
     setMessages([]);
     prevMessageCountRef.current = 0;
     setLastAiAudio(null);
@@ -1046,7 +1381,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     if (engineMode === 'live') {
       await startLiveSession(topicOverride);
     } else {
-      await sendGuidedTurnRef.current('', true, topicOverride);
+      await sendGuidedTurnRef.current({ isGreeting: true, topicOverride });
     }
   };
 
@@ -1057,6 +1392,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   };
 
   const handleRetryLive = async () => {
+    unlockAudioOutputContext();
     cleanupAudioAndSockets();
     setEngineMode('live');
     engineModeRef.current = 'live';
@@ -1082,6 +1418,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     setStatus('idle');
     setLiveSubtitle('');
     setLiveUserDraft('');
+    if (coachingModeRef.current === 'flow' && correctionsCount > 0) {
+      setShowFlowReview(true);
+    }
     cleanupAudioAndSockets();
 
     if (finalTranscript.length > 0) {
@@ -1118,6 +1457,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     const next = !muted;
     setMuted(next);
     mutedRef.current = next;
+    if (engineMode === 'live' && isActive && next && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'audioStreamEnd' }));
+    }
     if (engineMode === 'continuous' && isActive) {
       if (next && guidedRecorderRef.current?.state === 'recording') {
         vadSpeechStartedRef.current = false;
@@ -1131,6 +1473,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
 
   const handleReplayLastAi = async (speed: number, speedTag: 'slow' | 'normal') => {
     if (replayingSpeed) return;
+    unlockAudioOutputContext();
     const latestAi = [...messages].reverse().find((m) => m.role === 'ai');
     if (!lastAiAudio && !latestAi) return;
 
@@ -1139,13 +1482,16 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       if (lastAiAudio?.base64) {
         await playBase64Audio(lastAiAudio.base64, lastAiAudio.mimeType, speed);
       } else if (latestAi) {
-        const res = await speakTextWithTTS(latestAi.text, {
+        const res = await playStreamingTTS(latestAi.text, {
           voiceName: profile.preferredVoice,
           level: profile.level,
           speechSpeed: speed,
           language: 'english',
+          allowDeviceFallback: true,
         });
-        setLastAiAudio({ base64: res.audioBase64, mimeType: res.mimeType, text: latestAi.text });
+        if (res.audioBase64) {
+          setLastAiAudio({ base64: res.audioBase64, mimeType: res.mimeType, text: latestAi.text });
+        }
       }
     } catch {
       setErrorBanner('Could not replay the AI voice right now.');
@@ -1161,17 +1507,19 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     existingAudio?: string,
     existingMime?: string
   ) => {
+    unlockAudioOutputContext();
     setPlayingId(id);
     setAudioNotice(null);
     try {
       if (existingAudio) {
         await playBase64Audio(existingAudio, existingMime || 'audio/wav', speed);
       } else {
-        await speakTextWithTTS(text, {
+        await playStreamingTTS(text, {
           voiceName: profile.preferredVoice,
           level: profile.level,
           speechSpeed: speed,
           language: 'english',
+          allowDeviceFallback: true,
         });
       }
     } catch (err) {
@@ -1182,6 +1530,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   };
 
   const handleSpeakAssamese = async (id: string, assameseText: string) => {
+    unlockAudioOutputContext();
     setPlayingId(id);
     setAudioNotice(null);
     try {
@@ -1200,6 +1549,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       vadSpeechStartedRef.current = true;
       manualStopSubmitRef.current = true;
       guidedRecorderRef.current.stop();
+    } else if (engineMode === 'live' && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'audioStreamEnd' }));
+      setStatus('thinking');
     }
   };
 
@@ -1217,6 +1569,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const statusLabel: Record<VoiceStatus, string> = {
     idle: 'Ready to speak',
     connecting: 'Connecting to Live Voice...',
+    reconnecting: 'Reconnecting Live Voice...',
     listening: paused
       ? 'Session paused'
       : engineMode === 'tap'
@@ -1226,6 +1579,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
         : muted
           ? 'Microphone muted'
           : 'Listening to you',
+    understanding: 'Understanding what you said...',
     thinking: 'Thinking...',
     speaking: 'Coach is speaking',
     error: 'Microphone needed',
@@ -1245,7 +1599,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     : 0;
   const dailyGoalPct = Math.min(100, Math.round((todayMinutes / 30) * 100));
 
-  const latestCorrectionMsg = [...messages].reverse().find((m) => m.correction?.hasMistake);
+  const sessionCorrections = messages.filter((m) => m.correction?.hasMistake);
+  const latestCorrectionMsg = sessionCorrections[sessionCorrections.length - 1];
   const latestAssameseMsg = [...messages]
     .reverse()
     .find((m) => m.role === 'ai' && (m.assameseScript || m.assameseHelper));
@@ -1334,7 +1689,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               </div>
             </div>
 
-            {/* Voice Engine Selector (Live / Continuous / Tap-to-Talk) */}
+            {/* Voice Engine & Coaching Style Selector */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
                 <button
@@ -1359,7 +1714,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  Continuous
+                  Auto-Listen
                 </button>
                 <button
                   type="button"
@@ -1375,11 +1730,30 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                 </button>
               </div>
 
-              {serverHealth && !serverHealth.liveSupported && (
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Continuous voice active on serverless host
-                </span>
-              )}
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => handleCoachingModeChange('instant')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    coachingMode === 'instant'
+                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Instant Coach
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCoachingModeChange('flow')}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    coachingMode === 'flow'
+                      ? 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Flow Mode
+                </button>
+              </div>
             </div>
 
             {/* Expandable Coach Settings Drawer */}
@@ -1507,6 +1881,38 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                         <span>Fluent (1.15x)</span>
                       </div>
                     </div>
+
+                    {engineMode !== 'live' && (
+                      <div className="pt-1 flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Voice Audio Engine
+                        </span>
+                        <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() => setVoicePlayback('gemini-stream')}
+                            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                              voicePlayback === 'gemini-stream'
+                                ? 'bg-teal-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            Natural Stream
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVoicePlayback('device-fast')}
+                            className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                              voicePlayback === 'device-fast'
+                                ? 'bg-teal-700 text-white'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            Instant Device
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1526,7 +1932,10 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               {(muted || paused) && isActive && (
                 <MicOff className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               )}
-              {(status === 'thinking' || status === 'connecting') && (
+              {(status === 'thinking' ||
+                status === 'understanding' ||
+                status === 'connecting' ||
+                status === 'reconnecting') && (
                 <Loader2 className="w-4 h-4 text-teal-700 dark:text-teal-400 animate-spin" />
               )}
               {status === 'speaking' && (
@@ -1559,7 +1968,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                       ? () => void handleStartConversation()
                       : paused
                         ? handleTogglePause
-                        : engineMode === 'continuous' && status === 'listening' && !muted
+                        : (engineMode === 'continuous' || engineMode === 'live') &&
+                            status === 'listening' &&
+                            !muted
                           ? handleSendCurrentContinuousRecording
                           : handleToggleMute
                 }
@@ -1574,7 +1985,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                         ? 'Resume session'
                         : muted
                           ? 'Unmute microphone'
-                          : engineMode === 'continuous' && status === 'listening'
+                          : (engineMode === 'continuous' || engineMode === 'live') && status === 'listening'
                             ? 'Finish sentence and send'
                             : 'Mute microphone'
                 }
@@ -1585,12 +1996,17 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                       ? 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
                       : paused || muted
                         ? 'bg-slate-700 hover:bg-slate-800'
-                        : status === 'speaking'
-                          ? 'bg-sky-700 dark:bg-sky-600'
-                          : 'bg-teal-700 dark:bg-teal-600'
+                        : status === 'reconnecting'
+                          ? 'bg-amber-600 dark:bg-amber-600'
+                          : status === 'speaking'
+                            ? 'bg-sky-700 dark:bg-sky-600'
+                            : 'bg-teal-700 dark:bg-teal-600'
                 }`}
               >
-                {status === 'connecting' || status === 'thinking' ? (
+                {status === 'connecting' ||
+                status === 'reconnecting' ||
+                status === 'understanding' ||
+                status === 'thinking' ? (
                   <Loader2 className="w-9 h-9 animate-spin" />
                 ) : isTapRecording ? (
                   <Square className="w-8 h-8 fill-current" />
@@ -1614,11 +2030,16 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                         ? 'Resume'
                         : muted
                           ? 'Muted'
-                          : status === 'speaking'
-                            ? 'AI Speaking'
-                            : engineMode === 'continuous' && status === 'listening'
-                              ? 'Tap if Done'
-                              : 'Listening'}
+                          : status === 'reconnecting'
+                            ? 'Reconnecting'
+                            : status === 'understanding'
+                              ? 'Understanding'
+                              : status === 'speaking'
+                                ? 'AI Speaking'
+                                : (engineMode === 'continuous' || engineMode === 'live') &&
+                                    status === 'listening'
+                                  ? 'Tap if Done'
+                                  : 'Listening'}
                 </span>
               </button>
             </div>
@@ -1677,8 +2098,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
               </div>
             )}
 
-            {/* Latest Corrected Sentence Spotlight */}
-            {latestCorrectionMsg?.correction?.hasMistake && (
+            {/* Latest Corrected Sentence Spotlight (Instant Coach Mode) OR Quiet Saved Review Bar (Flow Mode) */}
+            {coachingMode === 'instant' && latestCorrectionMsg?.correction?.hasMistake && (
               <div className="mt-3 w-full max-w-xl rounded-xl bg-amber-50/75 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-4 py-2.5 text-left flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
@@ -1702,6 +2123,51 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                   <Volume2 className="w-3.5 h-3.5" />
                   Slow
                 </button>
+              </div>
+            )}
+
+            {coachingMode === 'flow' && sessionCorrections.length > 0 && (
+              <div className="mt-3 w-full max-w-xl rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-left space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Flow Mode · {sessionCorrections.length} gentle coaching{' '}
+                    {sessionCorrections.length === 1 ? 'note' : 'notes'} saved for review
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowFlowReview((v) => !v)}
+                    className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+                  >
+                    {showFlowReview ? 'Hide notes' : 'Review now'}
+                  </button>
+                </div>
+                {showFlowReview && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    {sessionCorrections.map((m) => (
+                      <div
+                        key={`flow_${m.id}`}
+                        className="rounded-lg bg-white dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 p-2.5 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            “{m.correction!.corrected}”
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSpeakPhrase(`flow_say_${m.id}`, m.correction!.corrected, 0.85)
+                            }
+                            className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:underline flex items-center gap-1 shrink-0"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            Listen
+                          </button>
+                        </div>
+                        <p className="text-slate-500 dark:text-slate-400">{m.correction!.explanation}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1964,8 +2430,8 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
                     )}
                   </div>
 
-                  {/* Gentle Intelligent Correction Card */}
-                  {msg.correction?.hasMistake && (
+                  {/* Gentle Intelligent Correction Card (always shown in Instant Coach, or post-session / when expanded in Flow Mode) */}
+                  {msg.correction?.hasMistake && (coachingMode === 'instant' || !isActive || showFlowReview) && (
                     <div className="rounded-xl border border-teal-200/80 dark:border-teal-900/70 bg-teal-50/60 dark:bg-teal-950/30 p-3.5 space-y-2 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-teal-800 dark:text-teal-300 font-semibold">
                         <span>

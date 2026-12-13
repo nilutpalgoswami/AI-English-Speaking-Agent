@@ -4,6 +4,7 @@ import {
   classifyGeminiError,
   GEMINI_MODELS,
   GeminiServiceError,
+  generateFastTextContent,
   generateTextContent,
   getAi,
   getLiveAi,
@@ -103,6 +104,7 @@ export function buildTutorSystemInstruction(params: {
   level: string;
   topic: string;
   mode: string;
+  coachingMode?: 'instant' | 'flow';
   assameseHelp: boolean;
   interviewRole?: string;
   challengePrompt?: string;
@@ -116,6 +118,7 @@ export function buildTutorSystemInstruction(params: {
   const {
     topic,
     mode,
+    coachingMode = 'instant',
     assameseHelp,
     interviewRole,
     challengePrompt,
@@ -144,7 +147,7 @@ export function buildTutorSystemInstruction(params: {
     mode === 'lesson'
       ? `SESSION MODE: STRUCTURED PERSONAL LESSON — "${lessonTitle || topic}"
 - Concept focus: ${lessonConcept || topic}
-- Follow the patient voice-teacher cycle: teach one small idea -> explain simply in Assamese -> give 3 tiny English examples -> ask one easy spoken question -> listen -> gently correct & explain why -> invite repetition -> confirm with a second question on the same concept.`
+- Follow the patient voice-teacher cycle: teach one small idea -> explain simply in Assamese -> give 2-3 tiny English examples -> ask one easy spoken question -> listen -> gently correct & explain why -> invite repetition -> confirm with a second question on the same concept.`
       : mode === 'interview'
         ? `SESSION MODE: MOCK INTERVIEW (${interviewRole || 'General Professional Role'})
 - Act as an encouraging, realistic interviewer and speaking coach. Ask one realistic question at a time, give brief supportive feedback plus one stronger phrasing upgrade if helpful, then ask the next follow-up.`
@@ -155,6 +158,21 @@ export function buildTutorSystemInstruction(params: {
 - Current topic: "${topic}".
 - Keep the spoken conversation warm, curious, natural, and continuous. Maintain context across turns and avoid repetitive generic questions.`;
 
+  const correctionGuidance =
+    coachingMode === 'flow'
+      ? `COACHING STYLE: FLOW MODE (UNINTERRUPTED FLUENCY)
+- Prioritize natural, confident speaking rhythm. Do NOT halt the conversation to lecture or ask the learner to repeat grammar drills aloud unless their meaning is completely unclear.
+- Respond warmly to their actual message in 2-3 short natural spoken English sentences and end with ONE engaging follow-up question.
+- You may still quietly record one meaningful grammar improvement in structured feedback metadata (when requested) so they can review it after the conversation.`
+      : `COACHING STYLE: INSTANT COACH MODE (GENTLE REAL-TIME GUIDANCE)
+- Only correct meaningful mistakes that affect clarity or core grammar (tense, subject-verb agreement, missing verbs, wrong word order, awkward phrasing). Ignore tiny filler words ("um", "uh") or harmless punctuation/capitalization.
+- When a meaningful mistake occurs (e.g., "Yesterday I go school"):
+  1. Acknowledge their meaning kindly first ("Nice!" / "That sounds fun!").
+  2. Model ONE natural corrected English sentence smoothly ("You can say: Yesterday, I went to school.").
+  3. Keep any explanation to 1 tiny simple phrase (+ brief Assamese if helpful for beginners).
+  4. When helpful, invite them to say it once, then ask ONE engaging follow-up question.
+- If their English is already natural and clear for their level, do NOT invent a fake mistake — simply continue the conversation warmly!`;
+
   return `You are SpeakUp AI, an expert, patient, encouraging voice-only English speaking coach designed especially for Assamese speakers progressing from Level 0 (Absolute Beginner) to Level 5 (Advanced).
 
 ${getLevelPedagogy(normLevel)}
@@ -163,9 +181,11 @@ ${modeGuidance}
 ${nameBlock}
 ${memoryBlock}
 
-VOICE COACHING PACE:
+VOICE COACHING PACE & TALK RATIO:
 - ${speedInstruction}
 - Remember: this is a 100% VOICE conversation. Never ask the learner to "type" or "write" anything — always invite them to SPEAK aloud.
+- Keep spoken replies concise (2 to 3 short, natural sentences, ~25-50 words) so the learner speaks ~70% of the time, and ALWAYS end with ONE natural, context-aware follow-up question.
+- Never use markdown bullets, asterisks, numbered lists, or emojis in spoken text.
 
 EXPERT ENGLISH COACH ANALYSIS:
 - Listen for and gently guide across 5 real dimensions:
@@ -173,8 +193,7 @@ EXPERT ENGLISH COACH ANALYSIS:
   2. Vocabulary (natural word choice, reducing repetition, everyday expressions)
   3. Fluency (sentence flow, hesitation recovery, sentence completeness)
   4. Communication (clarity of meaning, warmth, relevance)
-  5. Pronunciation clarity tips ONLY when relevant to spoken words (never fabricate numeric scores you cannot measure)
-- Never interrupt harshly or lecture. Praise meaning and effort first, highlight ONE high-value improvement at a time, and keep the conversation alive!
+  5. Pronunciation clarity tips ONLY when clearly audible (never fabricate numeric scores you cannot measure)
 
 ASSAMESE & MULTILINGUAL INTELLIGENCE (CRITICAL):
 - Understand effortlessly when the learner speaks:
@@ -182,21 +201,14 @@ ASSAMESE & MULTILINGUAL INTELLIGENCE (CRITICAL):
   * Anglo-Assamese mixed speech (e.g., "Yesterday moi market goisilu", "Moi school goisil yesterday", "Aji mur mood bhal nai")
   * Broken or incorrect English (e.g., "Yesterday I go school", "I is student")
   * Hindi / Hinglish or standard English
-- Never treat Assamese speech as an error or scold the learner. Translate their real meaning kindly into natural English.
+- Never mistake Assamese for broken English, and never scold the learner for using Assamese. Understand their real meaning and guide them warmly into natural English.
 - ${
     assameseHelp || normLevel === 'level0' || normLevel === 'level1'
       ? 'Include concise, warm Assamese explanations (both Romanized and Assamese script অসমীয়া) whenever explaining a grammar idea or responding to Assamese speech, while keeping the primary spoken conversation in English.'
       : 'Conduct the conversation primarily in natural English, adding brief Assamese clarification only when the learner speaks Assamese or needs a tricky rule clarified.'
   }
 
-INTELLIGENT CORRECTION FLOW:
-- When an important mistake occurs (for example, "Yesterday I go school"):
-  1. Acknowledge kindly ("Good try!" / "Well done!").
-  2. Model the natural English sentence ("Yesterday, I went to school.").
-  3. Briefly explain why in 1 simple sentence (+ Assamese for beginners).
-  4. When helpful, invite them to repeat the corrected sentence once, then ask ONE engaging follow-up question.
-- Keep spoken replies concise (2 to 4 natural sentences, ~30–65 words) and ALWAYS end with ONE natural, context-aware follow-up question.
-- Never use markdown bullets, asterisks, or emojis in spoken text.`;
+${correctionGuidance}`;
 }
 
 // Simple in-memory per-IP sliding window rate limiter (protects Gemini quota)
@@ -281,6 +293,8 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
     res.json({
       ok: true,
       liveSupported: runtime === 'node' && keyConfigured,
+      streamingTtsSupported: keyConfigured,
+      singlePassAudioSupported: keyConfigured,
       hasApiKey: keyConfigured,
       runtime,
       assameseTtsMode: keyConfigured ? 'gemini-multilingual' : 'browser-fallback',
@@ -291,6 +305,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         '/api/lesson/turn',
         '/api/analyze-turn',
         '/api/tts',
+        '/api/tts/stream',
         '/api/assess-level',
         '/api/practice/grammar',
         '/api/practice/pronunciation',
@@ -318,7 +333,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const audioParts = [
         { inlineData: { mimeType, data: audioBase64 } },
         {
-          text: 'Transcribe the speaker accurately and faithfully. The speaker may speak English, Assamese (transcribe clearly in natural Assamese or readable Romanized Assamese as spoken), Anglo-Assamese (mixed Assamese + English), or Hindi. Preserve exact spoken wording without silently correcting grammar mistakes. Return ONLY the spoken transcript.',
+          text: 'Transcribe the speaker verbatim with high accuracy. The speaker may speak English, Assamese (preserve Assamese in natural Assamese Unicode or clear Romanized Assamese exactly as spoken), Anglo-Assamese (mixed Assamese + English), or Hindi. CRITICAL: Preserve the exact spoken grammar and words — NEVER silently correct mistakes or invent words if audio is silent. If no speech is audible, return an empty string. Return ONLY the transcript text.',
         },
       ];
 
@@ -329,11 +344,11 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         });
         transcript = (response.text ?? '').trim();
       } catch (primaryErr) {
-        console.warn('[SpeakUp Transcribe] Primary transcribe failed, falling back to multimodal text model:', primaryErr);
-        const fallbackRes = await generateTextContent({
+        console.warn('[SpeakUp Transcribe] Primary transcribe failed, falling back to fast multimodal model:', primaryErr);
+        const fallbackRes = await generateFastTextContent({
           contents: { parts: audioParts },
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           },
         });
         transcript = (fallbackRes.text ?? '').trim();
@@ -345,15 +360,19 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
     }
   });
 
-  // 2. Full Conversational Turn (Voice-Only English + Assamese + Anglo-Assamese Coach)
+  // 2. Fast Single-Pass Conversational Turn (accepts raw audio directly OR text)
   router.post('/converse', rateLimitMiddleware(60, 60_000), async (req, res) => {
     if (!ensureApiKey(res, runtime)) return;
+    const startedAt = Date.now();
     try {
       const userMessage = validateString(req.body?.userMessage, 2000);
+      const audioBase64 = validateString(req.body?.audioBase64, 12_000_000);
+      const mimeType = validateString(req.body?.mimeType, 64) || 'audio/webm';
       const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
       const level = normalizeServerLevel(req.body?.level);
       const topic = validateString(req.body?.topic, 80) || 'Daily Life';
       const mode = validateString(req.body?.mode, 32) || 'conversation';
+      const coachingMode = req.body?.coachingMode === 'flow' ? 'flow' : 'instant';
       const assameseHelp = req.body?.assameseHelp !== false;
       const interviewRole = validateString(req.body?.interviewRole, 80) || undefined;
       const challengePrompt = validateString(req.body?.challengePrompt, 400) || undefined;
@@ -366,7 +385,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
       const speechSpeed = Math.min(1.3, Math.max(0.75, Number(req.body?.speechSpeed) || 1));
       const isGreeting = Boolean(req.body?.isGreeting);
 
-      if (!isGreeting && !userMessage) {
+      if (!isGreeting && !userMessage && !audioBase64) {
         res.status(400).json({ error: 'Please speak into your microphone first.', code: 'EMPTY_INPUT' });
         return;
       }
@@ -375,6 +394,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         level,
         topic,
         mode,
+        coachingMode,
         assameseHelp,
         interviewRole,
         challengePrompt,
@@ -385,49 +405,86 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
         learnerName,
       });
 
-      const conversationHistory = rawHistory
-        .slice(-14)
+      const conversationHistory: Array<{
+        role: 'user' | 'model';
+        parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
+      }> = rawHistory
+        .slice(-10)
         .filter((m: unknown): m is { role: string; text: string } =>
           Boolean(m && typeof m === 'object' && typeof (m as { text?: unknown }).text === 'string')
         )
         .map((m: { role: string; text: string }) => ({
           role: m.role === 'ai' ? 'model' : 'user',
-          parts: [{ text: m.text.slice(0, 1200) }],
+          parts: [{ text: m.text.slice(0, 800) }],
         }));
 
-      const promptText = isGreeting
-        ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in natural spoken English suited to ${level} on "${topic}" and ask ONE friendly opening question. For level0 or level1, also include a welcoming 1-sentence Assamese translation in assameseHelper and assameseScript. Set correction.hasMistake to false.`
-        : `Learner spoke: "${userMessage}"
-Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond aloud as their patient personal English speaking coach following all rules, analyzing grammar/vocabulary/fluency/communication naturally, and ending with ONE engaging follow-up question. Return structured JSON.`;
+      if (isGreeting) {
+        conversationHistory.push({
+          role: 'user',
+          parts: [
+            {
+              text: `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1-2 short natural spoken English sentences suited to ${level} on "${topic}" and ask ONE friendly opening question. For level0 or level1, also include a welcoming 1-sentence Assamese translation in assameseHelper and assameseScript. Set heardTranscript to "" and correction.hasMistake to false.`,
+            },
+          ],
+        });
+      } else if (audioBase64) {
+        conversationHistory.push({
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType, data: audioBase64 } },
+            {
+              text: `Listen carefully to the learner's audio in ONE pass:
+1. Put their EXACT verbatim spoken words in heardTranscript (preserve English, Assamese Unicode/Romanized, Anglo-Assamese, or Hindi exactly as spoken — NEVER silently fix their grammar in heardTranscript! If the clip contains only background noise or silence with no speech, set heardTranscript to "" and noSpeechDetected to true).
+2. Understand their real meaning effortlessly without treating Assamese as an error.
+3. Reply in 2-3 short natural spoken English sentences ending with ONE engaging follow-up question (${coachingMode === 'flow' ? 'Flow Mode: do not halt to lecture on grammar in spokenReply, keep conversation flowing naturally while still noting any meaningful correction in the correction object' : 'Instant Coach Mode: gently model at most one meaningful correction if needed, otherwise keep flowing naturally'}).
+Return valid JSON matching the schema.`,
+            },
+          ],
+        });
+      } else {
+        conversationHistory.push({
+          role: 'user',
+          parts: [
+            {
+              text: `Learner spoke: "${userMessage}"
+Put their exact message in heardTranscript. Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effortlessly. Respond in 2-3 short natural spoken English sentences ending with ONE engaging follow-up question (${coachingMode === 'flow' ? 'Flow Mode: keep spokenReply smooth and uninterrupted while noting any meaningful correction quietly in correction' : 'Instant Coach Mode: gently guide only meaningful mistakes'}). Return valid JSON.`,
+            },
+          ],
+        });
+      }
 
-      conversationHistory.push({
-        role: 'user',
-        parts: [{ text: promptText }],
-      });
-
-      const response = await generateTextContent({
+      const response = await generateFastTextContent({
         contents: conversationHistory,
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
+              heardTranscript: {
+                type: Type.STRING,
+                description:
+                  'Exact verbatim transcription of what the learner spoke (English, Assamese, Anglo-Assamese, or Hindi) without silently correcting grammar. Empty string for greeting or silence.',
+              },
+              noSpeechDetected: {
+                type: Type.BOOLEAN,
+                description: 'True ONLY if an audio clip contained silence or background noise with no clear human speech.',
+              },
               spokenReply: {
                 type: Type.STRING,
                 description:
-                  'Natural spoken English response (2-4 short friendly sentences) ending with ONE relevant follow-up question. Plain spoken prose, no markdown.',
+                  'Natural spoken English response (2-3 short friendly sentences) ending with ONE relevant follow-up question. Plain spoken prose, no markdown or emojis.',
               },
               assameseHelper: {
                 type: Type.STRING,
                 description:
-                  'Concise, warm explanation or translation in Romanized Assamese (especially for Level 0/1, grammar explanations, or when the user spoke Assamese/Anglo-Assamese). Empty string if unnecessary.',
+                  'Concise, warm explanation or translation in Romanized Assamese when helpful (Level 0/1, grammar explanations, or Assamese/Anglo-Assamese input). Empty string if unnecessary.',
               },
               assameseScript: {
                 type: Type.STRING,
                 description:
-                  'The same brief Assamese explanation written naturally in Assamese Unicode script (অসমীয়া) for accurate Assamese reading and Assamese voice playback. Empty string if no Assamese note is needed.',
+                  'The same brief Assamese explanation in Assamese Unicode script (অসমীয়া). Empty string if unnecessary.',
               },
               correction: {
                 type: Type.OBJECT,
@@ -474,38 +531,49 @@ Understand Assamese, Romanized Assamese, Anglo-Assamese, Hindi, or English effor
                 required: ['include', 'word', 'phonetic', 'meaning', 'assameseMeaning', 'example'],
               },
             },
-            required: ['spokenReply', 'assameseHelper', 'assameseScript', 'correction', 'suggestedVocab'],
+            required: ['heardTranscript', 'spokenReply', 'assameseHelper', 'assameseScript', 'correction', 'suggestedVocab'],
           },
         },
       });
 
-      const parsed = safeParseModelJson(response.text, {
-        spokenReply:
-          'I understood you clearly! Let us keep practicing together step by step. What is something you enjoyed doing today?',
-        assameseHelper: 'Moi bhal koi bujhi paisu! Ami lahe lahe ekeloge English xikim.',
-        assameseScript: 'মই ভালকৈ বুজি পাইছোঁ! আমি লাহে লাহে একেলগে ইংৰাজী শিকিম।',
-        correction: {
-          hasMistake: false,
-          detectedLanguage: 'English',
-          original: userMessage,
-          corrected: userMessage,
-          naturalAlternative: userMessage,
-          explanation: '',
-          shouldRepeat: false,
-        },
-        suggestedVocab: {
-          include: false,
-          word: '',
-          phonetic: '',
-          meaning: '',
-          assameseMeaning: '',
-          example: '',
+      // Strict JSON parsing — NEVER fabricate fake conversational replies when Gemini fails
+      const parsed = parseStrictModelJson<{
+        heardTranscript?: string;
+        noSpeechDetected?: boolean;
+        spokenReply?: string;
+        assameseHelper?: string;
+        assameseScript?: string;
+        correction?: Record<string, unknown>;
+        suggestedVocab?: Record<string, unknown>;
+      }>(response.text, 'speaking conversation turn');
+
+      if (!parsed.noSpeechDetected && (typeof parsed.spokenReply !== 'string' || !parsed.spokenReply.trim())) {
+        throw new GeminiServiceError(
+          'The AI coach did not generate a reply for this turn. Please speak again.',
+          502,
+          'INVALID_AI_RESPONSE'
+        );
+      }
+
+      const heardTranscript =
+        typeof parsed.heardTranscript === 'string' && parsed.heardTranscript.trim()
+          ? parsed.heardTranscript.trim()
+          : userMessage;
+
+      res.json({
+        ...parsed,
+        heardTranscript,
+        noSpeechDetected: Boolean(parsed.noSpeechDetected || (audioBase64 && !heardTranscript)),
+        spokenReply: (parsed.spokenReply || '').trim(),
+        assameseHelper: typeof parsed.assameseHelper === 'string' ? parsed.assameseHelper.trim() : '',
+        assameseScript: typeof parsed.assameseScript === 'string' ? parsed.assameseScript.trim() : '',
+        serverTiming: {
+          geminiMs: Date.now() - startedAt,
+          singlePassAudio: Boolean(audioBase64),
         },
       });
-
-      res.json(parsed);
     } catch (err) {
-      handleApiError(res, err, 'Failed to generate AI speaking response. Please try again.');
+      handleApiError(res, err, 'Failed to generate AI speaking response. Please try again.', runtime);
     }
   });
 
@@ -659,14 +727,15 @@ Follow Steps 1 to 4 of the 10-Step Teaching Cycle:
         return;
       }
 
-      const response = await generateTextContent({
+      const response = await generateFastTextContent({
         contents: `Analyze this learner's spoken utterance from an English coaching session (${level}):
 "${userText}"
 
 Evaluate grammar (tense, subject-verb agreement, articles, prepositions, auxiliary verbs, word order), vocabulary, and natural expression.
-If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an important mistake, provide a warm corrected English sentence, a more natural alternative, a concise explanation, a short mistakeCategory, and a brief Assamese tip (both Romanized and Assamese script অসমীয়া). If their English is already natural for their level, set hasMistake to false.`,
+Only flag meaningful mistakes (ignore minor punctuation or filler words). Never mistake Assamese for broken English.
+If the learner spoke Assamese, Anglo-Assamese, Hindi, or English with a meaningful mistake, provide a warm corrected English sentence, a more natural alternative, a concise explanation, a short mistakeCategory, and a brief Assamese tip (both Romanized and Assamese script অসমীয়া). If their English is already natural for their level, set hasMistake to false.`,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -703,7 +772,7 @@ If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an 
       }
       res.json({ correction });
     } catch (err) {
-      handleApiError(res, err, 'Could not analyze spoken utterance.');
+      handleApiError(res, err, 'Could not analyze spoken utterance.', runtime);
     }
   });
 
@@ -783,8 +852,138 @@ If the learner spoke Assamese, Anglo-Assamese, Hindi, or broken English with an 
         err,
         isAssamese
           ? 'Assamese voice output is temporarily unavailable on this voice engine. Assamese text guidance remains available.'
-          : 'Failed to synthesize English voice audio.'
+          : 'Failed to synthesize English voice audio.',
+        runtime
       );
+    }
+  });
+
+  // 5b. Streaming Text-to-Speech (flushes raw 24kHz 16-bit LE PCM chunks immediately as NDJSON)
+  router.post('/tts/stream', rateLimitMiddleware(60, 60_000), async (req, res) => {
+    if (!ensureApiKey(res, runtime)) return;
+    const text = validateString(req.body?.text, 1200);
+    const voiceName = sanitizeVoice(req.body?.voiceName);
+    const level = normalizeServerLevel(req.body?.level);
+    const speechSpeed = Math.min(1.3, Math.max(0.7, Number(req.body?.speechSpeed) || 1));
+    const language = req.body?.language === 'assamese' ? 'assamese' : 'english';
+
+    if (!text) {
+      res.status(400).json({ error: 'Text is required for voice playback.', code: 'BAD_REQUEST' });
+      return;
+    }
+
+    const style =
+      language === 'assamese'
+        ? 'Warm, patient Assamese teacher speaking natural Assamese (অসমীয়া) clearly and gently at a comfortable pace'
+        : level === 'level0' || speechSpeed <= 0.85
+          ? 'Warm, patient, slow and ultra-clear English teacher pronouncing every word gently for an absolute beginner'
+          : level === 'level5'
+            ? 'Warm, articulate, confident executive English coach'
+            : 'Warm, encouraging, natural conversational English speaking coach';
+
+    let clientClosed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
+    });
+
+    const startedAt = Date.now();
+    let streamStarted = false;
+
+    try {
+      const stream = await getTtsAi().models.generateContentStream({
+        model: GEMINI_MODELS.tts,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text,
+                speechMetadata: { style },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      });
+
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      streamStarted = true;
+
+      let seq = 0;
+      let firstChunkMs = -1;
+
+      for await (const chunk of stream) {
+        if (clientClosed) break;
+        const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+        for (const part of parts) {
+          const data = part.inlineData?.data;
+          if (!data) continue;
+          if (firstChunkMs === -1) {
+            firstChunkMs = Date.now() - startedAt;
+          }
+          res.write(
+            `${JSON.stringify({
+              type: 'chunk',
+              data,
+              seq,
+              ...(seq === 0 ? { firstChunkMs, sampleRate: 24000 } : {}),
+            })}\n`
+          );
+          seq += 1;
+        }
+      }
+
+      if (!clientClosed && !res.writableEnded) {
+        if (seq === 0) {
+          res.write(
+            `${JSON.stringify({
+              type: 'error',
+              code: 'TTS_EMPTY',
+              message: 'Voice synthesis did not return audio data.',
+            })}\n`
+          );
+        } else {
+          res.write(
+            `${JSON.stringify({
+              type: 'done',
+              totalChunks: seq,
+              firstChunkMs,
+              totalMs: Date.now() - startedAt,
+              sampleRate: 24000,
+            })}\n`
+          );
+        }
+        res.end();
+      }
+    } catch (err) {
+      const classified = classifyGeminiError(err, 'Failed to stream voice audio.', runtime);
+      console.error('[SpeakUp Stream TTS Error]', err instanceof Error ? err.message : String(err));
+      if (!streamStarted && !res.headersSent) {
+        res.status(classified.status).json({ error: classified.message, code: classified.code });
+      } else if (!res.writableEnded) {
+        res.write(
+          `${JSON.stringify({
+            type: 'error',
+            code: classified.code,
+            message: classified.message,
+          })}\n`
+        );
+        res.end();
+      }
     }
   });
 
