@@ -641,6 +641,45 @@ function runAllTests() {
     'User A creates own profile document'
   );
 
+  // Private learning memory and CEFR score history
+  const mistakePath = '/users/user_a/mistakes/mistake_1';
+  assert(engine.evaluate('create', mistakePath, userA, {
+    userId: 'user_a',
+    original: 'Yesterday I go to school.',
+    corrected: 'Yesterday, I went to school.',
+    naturalAlternative: 'I went to school yesterday.',
+    explanation: 'Use the past form went for a completed action.',
+    category: 'Past tense',
+    coachDimension: 'Grammar',
+    level: 'level0',
+    assameseTip: 'Yesterday hole past tense use koriba.',
+    assameseScript: 'Yesterday হ’লে past tense ব্যৱহাৰ কৰিবা।',
+    reviewCount: 0,
+    createdAt: SERVER_TIME,
+    lastReviewedAt: null,
+    updatedAt: SERVER_TIME,
+  }), 'User A saves a private correction to Mistake Vault');
+  assert(engine.evaluate('update', mistakePath, userA, {
+    reviewCount: 1,
+    lastReviewedAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+  }), 'User A marks a Mistake Vault correction reviewed');
+
+  const assessmentPath = '/users/user_a/assessments/assessment_1';
+  assert(engine.evaluate('create', assessmentPath, userA, {
+    userId: 'user_a',
+    cefrLevel: 'A1',
+    legacyLevel: 'level0',
+    scores: { fluency: 22, grammar: 18, pronunciation: 61, vocabulary: 28 },
+    confidenceSummary: 'A1 beginner: communicate simple personal information.',
+    strengths: ['Willingness to speak'],
+    focusAreas: ['Simple present sentences'],
+    blockers: ['Past tense forms'],
+    createdAt: SERVER_TIME,
+  }), 'User A saves a CEFR scorecard');
+
+
+
   // First-time Daily Log get (non-existent!) -> create -> update same day
   assert(
     engine.evaluate('get', `/users/user_a/dailyLogs/${today}`, userA),
@@ -771,6 +810,9 @@ function runAllTests() {
   assert(engine.evaluate('list', '/users/user_a/dailyLogs', userA), 'User A reloads dailyLogs after refresh');
   assert(engine.evaluate('list', '/users/user_a/sessions', userA), 'User A reloads sessions after refresh');
   assert(engine.evaluate('list', '/users/user_a/vocabulary', userA), 'User A reloads vocabulary after refresh');
+  assert(engine.evaluate('list', '/users/user_a/mistakes', userA), 'User A reloads Mistake Vault after refresh');
+  assert(engine.evaluate('list', '/users/user_a/assessments', userA), 'User A reloads CEFR assessment history after refresh');
+
 
   // 3. Cross-user isolation: User B denied EVERY operation on User A's records
   assert(!engine.evaluate('get', `/users/user_a/dailyLogs/${today}`, userB), 'Cross-user: User B denied reading User A existing dailyLog');
@@ -798,6 +840,11 @@ function runAllTests() {
   );
   assert(!engine.evaluate('delete', `/users/user_a/dailyLogs/${today}`, userB), 'Cross-user: User B denied deleting User A dailyLog');
   assert(!engine.evaluate('list', '/users/user_a/vocabulary', userB), 'Cross-user: User B denied listing User A vocabulary');
+  assert(!engine.evaluate('get', mistakePath, userB), 'Cross-user: User B denied reading User A Mistake Vault entry');
+  assert(!engine.evaluate('list', '/users/user_a/mistakes', userB), 'Cross-user: User B denied listing User A Mistake Vault');
+  assert(!engine.evaluate('get', assessmentPath, userB), 'Cross-user: User B denied reading User A CEFR scorecard');
+  assert(!engine.evaluate('list', '/users/user_a/assessments', userB), 'Cross-user: User B denied listing User A assessment history');
+
 
   // Invalid date ID / negative / NaN / unauthenticated write checks
   assert(
