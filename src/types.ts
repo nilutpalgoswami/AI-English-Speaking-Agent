@@ -35,7 +35,8 @@ export type AppSection =
   | 'interview'
   | 'progress'
   | 'history'
-  | 'vault';
+  | 'vault'
+  | 'missions';
 
 export type VoiceStatus = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 
