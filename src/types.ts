@@ -151,6 +151,7 @@ export interface MistakeVaultItem {
   explanation: string;
   category: string;
   coachDimension: string;
+  level: LearningLevel;
   assameseTip: string;
   assameseScript: string;
   reviewCount: number;
