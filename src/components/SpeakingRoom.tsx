@@ -751,6 +751,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
       activeLesson?.title,
       activeLesson?.conceptSummary,
       learnerFirstName,
+      correctionMode,
       onRecordMistake,
     ]
   );
