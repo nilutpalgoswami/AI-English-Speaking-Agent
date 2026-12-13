@@ -122,6 +122,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [correctionMode, setCorrectionMode] = useState<'flow' | 'coach'>('flow');
   const [messages, setMessages] = useState<TranscriptMessage[]>([]);
   const [liveSubtitle, setLiveSubtitle] = useState('');
   const [liveUserDraft, setLiveUserDraft] = useState('');
@@ -660,6 +661,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             lessonConcept: activeLesson?.conceptSummary,
             commonMistakes: profile.commonMistakes || [],
             learnerName: learnerFirstName,
+            correctionMode,
             isGreeting,
           },
           timeoutMs: 30000,
@@ -1245,7 +1247,9 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
     : 0;
   const dailyGoalPct = Math.min(100, Math.round((todayMinutes / 30) * 100));
 
-  const latestCorrectionMsg = [...messages].reverse().find((m) => m.correction?.hasMistake);
+  const latestCorrectionMsg = correctionMode === 'coach' || !isActive
+    ? [...messages].reverse().find((m) => m.correction?.hasMistake)
+    : undefined;
   const latestAssameseMsg = [...messages]
     .reverse()
     .find((m) => m.role === 'ai' && (m.assameseScript || m.assameseHelper));
@@ -1385,6 +1389,15 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
             {/* Expandable Coach Settings Drawer */}
             {showSettings && (
               <div className="rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-4 space-y-4">
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Correction Style</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => setCorrectionMode('flow')} className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${correctionMode === 'flow' ? 'bg-teal-700 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'}`}>Flow Mode</button>
+                    <button type="button" onClick={() => setCorrectionMode('coach')} className={`min-h-[42px] rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${correctionMode === 'coach' ? 'bg-teal-700 text-white' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'}`}>Instant Coach</button>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{correctionMode === 'flow' ? 'Keep speaking naturally. Linguora saves corrections for your review after the session.' : 'Get one gentle correction at a time and practise saying the improved sentence aloud.'}</p>
+                </div>
+
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
                     English Learning Level (Level 0 → Level 5)
