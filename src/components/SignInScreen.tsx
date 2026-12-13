@@ -2,7 +2,9 @@ import React from 'react';
 import {
   AlertCircle,
   AudioLines,
+  BookMarked,
   GraduationCap,
+  Target,
   Languages,
   Loader2,
   Mic,
@@ -67,11 +69,11 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 Build real spoken English confidence — purely by speaking.
               </h1>
               <p className="text-base text-slate-600 dark:text-slate-400 leading-relaxed max-w-xl">
-                Speak naturally in English, Assamese, or Anglo-Assamese. Your personal AI tutor listens continuously, guides every sentence gently, and tracks your growth from CEFR A1 to C2.
+                Speak naturally in English, Assamese, or Anglo-Assamese. Your personal AI tutor listens to your spoken answers, guides you gently, and tracks your progress across CEFR A1 to C2.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
               <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-4 space-y-1.5">
                 <AudioLines className="w-5 h-5 text-teal-700 dark:text-teal-400" />
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -99,6 +101,26 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                   Step-by-step path from zero grammar to fluent professional English.
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-4 space-y-1.5">
+                <BookMarked className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Personal Mistake Vault
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Keep your own corrections, replay natural phrases, and revisit progress.
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white dark:bg-[#111822] border border-slate-200/90 dark:border-slate-800 p-4 space-y-1.5">
+                <Target className="w-5 h-5 text-teal-700 dark:text-teal-400" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Real Conversation Missions
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Practise everyday situations with clear speaking goals at your level.
                 </p>
               </div>
             </div>
