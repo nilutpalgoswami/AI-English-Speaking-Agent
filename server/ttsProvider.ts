@@ -127,7 +127,7 @@ async function* streamElevenLabsPcm24k(
           stability: 0.42,
           similarity_boost: 0.78,
           speed: Math.min(1.2, Math.max(0.85, speechSpeed)),
-          style: 0.1,
+          style: 0,
           use_speaker_boost: false,
         },
       }),
