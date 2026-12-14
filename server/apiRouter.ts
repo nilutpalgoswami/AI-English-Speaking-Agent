@@ -106,13 +106,13 @@ export function getLevelPedagogy(level: string): string {
         '- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.',
       ].join('\n');
     case 'level2':
-      return 'STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)\\n- Use natural everyday English. Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connected stories.';
+      return 'STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)\n- Use natural everyday English. Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connected stories.';
     case 'level3':
-      return 'STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)\\n- Use natural English. Focus on discussions, opinions, storytelling, modals, perfect tenses, and collocations.';
+      return 'STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)\n- Use natural English. Focus on discussions, opinions, storytelling, modals, perfect tenses, and collocations.';
     case 'level4':
-      return 'STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)\\n- Use nuanced English, vivid storytelling, idiomatic expressions, richer vocabulary, and spontaneous flow.';
+      return 'STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)\n- Use nuanced English, vivid storytelling, idiomatic expressions, richer vocabulary, and spontaneous flow.';
     case 'level5':
-      return 'STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)\\n- Focus on debates, compelling storytelling, presentations, interviews, persuasive reasoning, and precise tone.';
+      return 'STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)\n- Focus on debates, compelling storytelling, presentations, interviews, persuasive reasoning, and precise tone.';
   }
 }
 
