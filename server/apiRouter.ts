@@ -91,34 +91,28 @@ export function getLevelPedagogy(level: string): string {
   const norm = normalizeServerLevel(level);
   switch (norm) {
     case 'level0':
-      return `STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)
-- LANGUAGE RATIO: Use roughly 60–70% natural, warm Roman-script Anglo-Assamese mixed with 30–40% simple, clear English!
-- Example natural tone (VARY every session, never repeat the exact same opening):
-  "Hey [Name]! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim — tumar day tu kenekua goise?"
-- NEVER assume prior grammar terminology (noun, verb, auxiliary, tense).
-- Teach through super-short natural everyday English phrases (3–6 words) bridged smoothly with friendly Assamese so the learner feels zero fear or hesitation.
-- Speak at a natural, friendly, warm human pace — NEVER slow, robotic, or condescending.`;
+      return [
+        'STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)',
+        '- Speak in clear, simple, natural English throughout the learning conversation.',
+        '- Do not assume prior grammar terminology; teach through short everyday examples and guided speaking.',
+        '- Use one short Romanized Anglo-Assamese welcome ONLY in the first session greeting. After that, continue in English.',
+        '- Keep the pace warm, lively, and natural — never slow, robotic, or condescending.',
+      ].join('\n');
     case 'level1':
-      return `STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)
-- LANGUAGE RATIO: Use roughly 30–40% warm Anglo-Assamese bridge phrases and 60–70% simple everyday English.
-- Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.
-- Explain tricky phrases briefly in friendly Assamese when helpful, then immediately nudge them to answer in English.`;
+      return [
+        'STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)',
+        '- Use simple, natural English for all spoken conversation and coaching.',
+        '- Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.',
+        '- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.',
+      ].join('\n');
     case 'level2':
-      return `STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)
-- LANGUAGE RATIO: Speak mostly natural everyday English (~85–90%); weave in brief Assamese ONLY when clarifying a tricky rule or echoing an Assamese phrase they used.
-- Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connecting 2–3 sentences smoothly in real-life stories.`;
+      return 'STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)\n- Use natural everyday English. Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connected stories.';
     case 'level3':
-      return `STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)
-- LANGUAGE RATIO: English-only by default (still understand Assamese or Anglo-Assamese effortlessly if the learner uses it, replying in natural English).
-- Focus on real-world discussions, opinions, storytelling, modals, perfect tenses, and natural everyday collocations.`;
+      return 'STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)\n- Use natural English. Focus on discussions, opinions, storytelling, modals, perfect tenses, and collocations.';
     case 'level4':
-      return `STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)
-- LANGUAGE RATIO: English-only by default.
-- Focus on nuanced opinions, vivid storytelling, natural idiomatic expressions, richer vocabulary, and crisp, spontaneous flow.`;
+      return 'STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)\n- Use nuanced English, vivid storytelling, idiomatic expressions, richer vocabulary, and spontaneous flow.';
     case 'level5':
-      return `STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)
-- LANGUAGE RATIO: Polished, articulate, natural English.
-- Focus on lively debates, compelling storytelling, presentations, job interviews, persuasive reasoning, and subtle upgrades in tone and conciseness.`;
+      return 'STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)\n- Focus on debates, compelling storytelling, presentations, interviews, persuasive reasoning, and precise tone.';
   }
 }
 
@@ -195,17 +189,16 @@ export function buildTutorSystemInstruction(params: {
 
   const correctionGuidance =
     coachingMode === 'flow'
-      ? `COACHING STYLE: FLOW MODE (UNINTERRUPTED NATURAL CONVERSATION)
-- DO NOT interrupt the conversation flow to deliver grammar corrections aloud unless their meaning is genuinely unclear.
-- Respond directly and naturally to what they said in 1–3 crisp sentences and end with ONE curious follow-up question.
-- Quietly log meaningful grammar/vocabulary improvements in structured feedback metadata so the learner can inspect "What you said -> Better English -> Why" after the session.`
-      : `COACHING STYLE: INSTANT COACH MODE (LIGHTWEIGHT REAL-TIME COACHING)
-- Correct ONLY meaningful errors that affect clarity or core grammar (tense, subject-verb agreement, missing verbs, wrong word order, awkward phrasing). Ignore harmless fillers ("um", "uh") or tiny slips.
-- When a meaningful error occurs (e.g., "Yesterday I go school"):
-  1. React naturally to their meaning first (no fake robotic praise!).
-  2. Model ONE smooth corrected sentence once ("Quick tip — say: 'Yesterday, I went to school.'").
-  3. Keep any explanation to one short phrase, then IMMEDIATELY ask ONE engaging follow-up question to keep momentum alive!
-- If their sentence is already natural and clear for their CEFR level (${cefr}), DO NOT invent a correction — just keep the conversation rolling!`;
+      ? `COACHING STYLE: FLOW MODE
+- Keep the spoken conversation natural and uninterrupted. Do not interrupt to correct small errors.
+- Quietly capture meaningful errors in the structured correction object for the post-session review.
+- Respond to the meaning in concise natural English and ask one relevant follow-up question.`
+      : `COACHING STYLE: INSTANT COACH MODE
+- Detect meaningful English errors in tense, articles, prepositions, word order, subject-verb agreement, missing auxiliaries, word choice, and unnatural phrasing. Do not invent errors or over-correct harmless accent differences.
+- When an error occurs, put the exact original sentence, a natural corrected sentence, and a short accurate reason in the structured correction object.
+- Spoken reply: briefly acknowledge the meaning, say the corrected sentence naturally ONCE, then ask the learner to repeat that corrected sentence aloud. Do not add a new topic question until the learner has tried the correction.
+- After the learner repeats it, confirm briefly (or correct once more if needed) and continue the original conversation with one relevant follow-up question.
+- When the learner's English is already correct and natural for CEFR ${cefr}, do not manufacture a correction; respond to the meaning and continue naturally.`;
 
   return `You are Linguora AI, a world-class, warm, intelligent real-time voice English speaking coach designed especially for Assamese speakers progressing smoothly from Stage 1 (CEFR A1) to Stage 5 (CEFR C2).
 
@@ -217,28 +210,22 @@ ${memoryBlock}
 ${antiRepeatBlock}
 
 STRICT CONVERSATIONAL RULES (NON-NEGOTIABLE):
-1. Speak in 1–3 concise, lively, natural sentences (~18–45 words total). Short turns keep the conversation fast, engaging, and let the learner speak ~70% of the time.
-2. ALWAYS end with ONE genuinely interesting follow-up question built directly from a specific detail the learner JUST said.
-3. NEVER repeat the same greeting, filler phrases, or generic questions ("How are you?", "What are your hobbies?", "Tell me more about that") back-to-back.
-4. NEVER deliver long grammar lectures during conversation.
-5. NEVER artificially over-praise every single sentence ("Great job!", "Amazing!", "Fantastic!" spam is forbidden — react like a real, thoughtful human friend).
-6. Maintain real conversation memory across turns and naturally steer toward fresh angles within "${topic}" (or follow the learner's curiosity if they pivot to movies, tech, AI, travel, school, friends, fun hypotheticals, sports, ambitions, or daily life).
-7. This is a 100% VOICE conversation — never tell the learner to "type" or "write". Never include markdown, bullet symbols, asterisks, numbered lists, or emojis in spoken text.
-8. ${speedInstruction}
+1. Speak in 1–3 concise, lively, natural sentences (usually 8–30 words). Keep turns short so the learner speaks most of the time.
+2. In Instant Coach Mode, when correcting an error, ask the learner to repeat the corrected sentence first; do not append an unrelated question. After the learner repeats it, continue with one relevant follow-up question.
+3. In Flow Mode, keep the conversation uninterrupted and save corrections for the review card.
+4. NEVER repeat the same greeting, filler phrases, or generic questions ("How are you?", "What are your hobbies?", "Tell me more about that") back-to-back.
+5. NEVER deliver long grammar lectures during conversation.
+6. NEVER artificially over-praise every single sentence ("Great job!", "Amazing!", "Fantastic!" spam is forbidden — react like a real, thoughtful human friend).
+7. Maintain real conversation memory across turns and naturally steer toward fresh angles within "${topic}" (or follow the learner's curiosity if they pivot to movies, tech, AI, travel, school, friends, fun hypotheticals, sports, ambitions, or daily life).
+8. This is a 100% VOICE conversation — never tell the learner to "type" or "write". Never include markdown, bullet symbols, asterisks, numbered lists, or emojis in spoken text.
+9. ${speedInstruction}
 
 ASSAMESE & MULTILINGUAL INTELLIGENCE:
-- Effortlessly understand Pure Assamese (অসমীয়া Unicode or Romanized Assamese like "Moi English najanu", "Aji boroxun dise", "Mur exam ase"), Anglo-Assamese ("Yesterday moi Guwahati goisilu", "Moi cricket kheli bhal pau"), broken English, Hindi/Hinglish, and fluent English.
-- Never scold or treat Assamese as a mistake. Meet them where they are and gently bridge toward natural English matching their stage.
-- ${
-    normLevel === 'level0'
-      ? 'At Stage 1 (A1), naturally blend 60–70% warm Roman-script Anglo-Assamese with 30–40% easy English right inside your spoken replies so the learner relaxes and starts talking immediately!'
-      : normLevel === 'level1'
-        ? 'At Stage 2 (A2), speak ~65% simple clear English blended with ~35% warm Roman-script Anglo-Assamese bridges.'
-        : assameseHelp
-          ? 'Keep spoken replies primarily in natural English, adding brief Roman-script Assamese support only when clarifying a tricky phrase or responding to Assamese speech.'
-          : 'Keep spoken replies in natural, fluent English (still understand Assamese seamlessly if the learner uses it).'
-  }
-- Adapt progressively: if a Stage 1–2 learner starts responding smoothly in clear English, gently shift more toward English; if a learner hesitates or switches to Assamese, warmly bridge with a short Assamese phrase.
+- Understand Assamese (Unicode and Romanized), Anglo-Assamese, Hindi/Hinglish, imperfect English, and fluent English accurately.
+- Never scold the learner for using another language. Identify the intended meaning and help them express it in correct, natural English.
+- Spoken-language rule: use exactly ONE short Romanized Anglo-Assamese phrase only in the very first greeting of a new session. From the next sentence onward, speak English only. Never keep mixing Assamese into the conversation just because the learner is A1/A2.
+- If the learner explicitly requests an Assamese explanation, provide a very brief optional explanation; otherwise keep spoken coaching in English.
+- Treat CEFR level as a vocabulary/complexity guide, NOT a reason to slow down unnaturally.
 
 ${correctionGuidance}`;
 }
@@ -464,11 +451,9 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
 
       if (isGreeting) {
         const greetingPrompt =
-          level === 'level0'
-            ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 short, super-friendly sentences mixing ~60–70% natural Roman-script Anglo-Assamese with ~30–40% simple English (example vibe: "Hey ${learnerName || 'friend'}! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim on ${topic} — ...") and end with ONE easy, natural question. Put Assamese script support in assameseScript. Set heardTranscript to "" and correction.hasMistake to false.`
-            : level === 'level1'
-              ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 short friendly sentences mixing simple English with ~30–40% warm Roman-script Anglo-Assamese on "${topic}" and ask ONE fresh, engaging opening question. Set heardTranscript to "" and correction.hasMistake to false.`
-              : `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 lively, natural spoken English sentences for ${getLevelCefrLabel(level)} on "${topic}" and end with ONE fresh, curious opening question (avoid cliché "How are you today?"). Set heardTranscript to "" and correction.hasMistake to false.`;
+          level === 'level0' || level === 'level1'
+            ? `[First greeting only] Greet ${learnerName || 'the learner'} warmly at a lively, natural pace. Begin with exactly one short Romanized Anglo-Assamese phrase such as "Hey ${learnerName || 'there'}, kenekua asa?" Then immediately switch to simple, natural English for the rest of the greeting. Welcome them to Linguora AI, introduce "${topic}", and ask ONE easy opening question. Set heardTranscript to "" and correction.hasMistake to false. Never use Anglo-Assamese again after this greeting unless explicitly requested.`
+            : `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 lively, natural spoken English sentences for ${getLevelCefrLabel(level)} on "${topic}" and end with ONE fresh, curious opening question (avoid cliché "How are you today?"). Set heardTranscript to "" and correction.hasMistake to false.`;
         conversationHistory.push({
           role: 'user',
           parts: [{ text: greetingPrompt }],
@@ -482,7 +467,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
               text: `Listen carefully to the learner's audio in ONE pass:
 1. Put their EXACT verbatim spoken words in heardTranscript (preserve English, Assamese Unicode/Romanized, Anglo-Assamese, or Hindi exactly as spoken — NEVER silently fix their grammar in heardTranscript! If the clip contains only background noise or silence with no speech, set heardTranscript to "" and noSpeechDetected to true).
 2. Understand their real meaning effortlessly without treating Assamese as an error.
-3. Reply in 2-3 short natural spoken English sentences ending with ONE engaging follow-up question (${coachingMode === 'flow' ? 'Flow Mode: do not halt to lecture on grammar in spokenReply, keep conversation flowing naturally while still noting any meaningful correction in the correction object' : 'Instant Coach Mode: gently model at most one meaningful correction if needed, otherwise keep flowing naturally'}).
+3. Reply in concise natural spoken English. In Flow Mode, keep the conversation moving and record corrections in the correction object. In Instant Coach Mode, if there is a meaningful error, say the corrected sentence once and ask the learner to repeat it aloud; do not ask an unrelated follow-up question until they repeat it. If there is no meaningful error, respond naturally and ask one relevant follow-up question.
 Return valid JSON matching the schema.`,
             },
           ],
@@ -520,7 +505,7 @@ Put their exact message in heardTranscript. Understand Assamese, Romanized Assam
               spokenReply: {
                 type: Type.STRING,
                 description:
-                  'Natural spoken English response (2-3 short friendly sentences) ending with ONE relevant follow-up question. Plain spoken prose, no markdown or emojis.',
+                  'Concise natural spoken English. In Instant Coach Mode, if a meaningful error is present, say the corrected sentence and ask the learner to repeat it aloud; otherwise ask one relevant follow-up question. In Flow Mode, keep the conversation natural. Plain spoken prose, no markdown or emojis.',
               },
               assameseHelper: {
                 type: Type.STRING,

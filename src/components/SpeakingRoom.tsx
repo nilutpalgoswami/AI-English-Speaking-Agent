@@ -882,7 +882,7 @@ export const SpeakingRoom: React.FC<SpeakingRoomProps> = ({
           const player = useDeviceVoice ? null : await getSharedPcmStreamPlayer();
           if (player) {
             player.clear();
-            player.setRate(profile.speechSpeed);
+            player.setRate(activeProvider === 'elevenlabs' ? 1 : profile.speechSpeed);
             player.setCallbacks({
               onPlaybackStarted: () => {
                 if (myGen !== getPlaybackGeneration() || !isActiveRef.current || pausedRef.current) return;

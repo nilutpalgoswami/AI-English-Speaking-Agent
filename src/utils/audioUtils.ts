@@ -617,7 +617,7 @@ export async function playStreamingTTS(
     }
 
     player.clear();
-    player.setRate(clampedSpeed);
+    player.setRate(options.provider === 'elevenlabs' ? 1 : clampedSpeed);
 
     let firstPlayMs: number | undefined;
     let firstChunkMs: number | undefined;

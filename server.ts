@@ -224,11 +224,9 @@ async function createServer() {
           } else {
             // Trigger concise warm spoken greeting suited to the learner's progressive stage
             const liveGreeting =
-              normLevel === 'level0'
-                ? `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a lively, natural human pace in 1–2 short sentences blending ~60–70% warm Roman-script Anglo-Assamese and ~30–40% simple English (like "Hey ${msg.learnerName || 'friend'}! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim — ...") on "${msg.topic || 'Daily Experiences'}" and ask ONE easy opening question.`
-                : normLevel === 'level1'
-                  ? `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a natural human pace in 1–2 short sentences blending simple English with ~30–40% warm Roman-script Anglo-Assamese on "${msg.topic || 'Daily Experiences'}", and end with ONE friendly question.`
-                  : `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a natural conversational pace in 1–2 lively English sentences on "${msg.topic || 'Daily Experiences'}", and end with ONE fresh, engaging question (avoid cliché "How are you today?").`;
+              normLevel === 'level0' || normLevel === 'level1'
+                ? `[First greeting only] Greet ${msg.learnerName || 'the learner'} warmly at a lively, natural human pace. Begin with exactly one short Romanized Anglo-Assamese phrase such as "Hey ${msg.learnerName || 'there'}, kenekua asa?" Then immediately switch to simple, natural English for the rest of the greeting. Welcome them to Linguora AI, introduce the topic "${msg.topic || 'Daily Experiences'}", and ask ONE easy opening question. Never use Anglo-Assamese again after this greeting unless explicitly requested.`
+                : `[Voice Session Started] Greet ${msg.learnerName || 'the learner'} warmly at a natural conversational pace in 1–2 lively English sentences on "${msg.topic || 'Daily Experiences'}", and end with ONE fresh, engaging question (avoid cliché "How are you today?").`;
             session.sendClientContent({
               turns: [
                 {
