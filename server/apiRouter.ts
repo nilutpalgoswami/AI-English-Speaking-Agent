@@ -50,16 +50,16 @@ export function sanitizeVoice(voice?: string): string {
 export function normalizeServerLevel(level?: string): ServerLearningLevel {
   switch (level) {
     case 'level0':
-      return \`STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)
+      return `STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)
 - Speak in clear, simple, natural English throughout the learning conversation.
 - Do not assume prior grammar terminology; teach through short everyday examples and guided speaking.
 - Use one short Romanized Anglo-Assamese welcome ONLY in the first session greeting. After that, continue in English.
-- Keep the pace warm, lively, and natural — never slow, robotic, or condescending.\`;
+- Keep the pace warm, lively, and natural — never slow, robotic, or condescending.`;
     case 'level1':
-      return \`STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)
+      return `STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)
 - Use simple, natural English for all spoken conversation and coaching.
 - Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.
-- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.\`;
+- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.`;
     case 'level2':
       return 'level2';
     case 'level3':
@@ -201,16 +201,16 @@ export function buildTutorSystemInstruction(params: {
 
   const correctionGuidance =
     coachingMode === 'flow'
-      ? \`COACHING STYLE: FLOW MODE
+      ? `COACHING STYLE: FLOW MODE
 - Keep the spoken conversation natural and uninterrupted. Do not interrupt to correct small errors.
 - Quietly capture meaningful errors in the structured correction object for the post-session review.
-- Respond to the meaning in concise natural English and ask one relevant follow-up question.\`
-      : \`COACHING STYLE: INSTANT COACH MODE
+- Respond to the meaning in concise natural English and ask one relevant follow-up question.`
+      : `COACHING STYLE: INSTANT COACH MODE
 - Detect meaningful English errors in tense, articles, prepositions, word order, subject-verb agreement, missing auxiliaries, word choice, and unnatural phrasing. Do not invent errors or over-correct harmless accent differences.
 - When an error occurs, put the exact original sentence, a natural corrected sentence, and a short accurate reason in the structured correction object.
 - Spoken reply: briefly acknowledge the meaning, say the corrected sentence naturally ONCE, then ask the learner to repeat that corrected sentence aloud. Do not add a new topic question until the learner has tried the correction.
 - After the learner repeats it, confirm briefly (or correct once more if needed) and continue the original conversation with one relevant follow-up question.
-- When the learner's English is already correct and natural for CEFR \${cefr}, do not manufacture a correction; respond to the meaning and continue naturally.\`;
+- When the learner's English is already correct and natural for CEFR ${cefr}, do not manufacture a correction; respond to the meaning and continue naturally.`;
 
   return `You are Linguora AI, a world-class, warm, intelligent real-time voice English speaking coach designed especially for Assamese speakers progressing smoothly from Stage 1 (CEFR A1) to Stage 5 (CEFR C2).
 
