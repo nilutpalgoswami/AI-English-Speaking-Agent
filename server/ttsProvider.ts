@@ -94,7 +94,8 @@ export function buildGeminiTtsStyle(params: {
 
 async function* streamElevenLabsPcm24k(
   text: string,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  speechSpeed = 1
 ): AsyncGenerator<TtsStreamChunk> {
   const apiKey = getElevenLabsApiKey();
   if (!apiKey) {
@@ -107,7 +108,7 @@ async function* streamElevenLabsPcm24k(
   const endpoint = `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream?output_format=pcm_24000&optimize_streaming_latency=3`;
 
   const timeoutController = new AbortController();
-  const timeoutId = setTimeout(() => timeoutController.abort(), 12_000);
+  const timeoutId = setTimeout(() => timeoutController.abort(), 30_000);
   const onExternalAbort = () => timeoutController.abort();
   externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
@@ -123,10 +124,11 @@ async function* streamElevenLabsPcm24k(
         text,
         model_id: modelId,
         voice_settings: {
-          stability: 0.45,
+          stability: 0.42,
           similarity_boost: 0.78,
-          style: 0.25,
-          use_speaker_boost: true,
+          speed: Math.min(1.2, Math.max(0.85, speechSpeed)),
+          style: 0.1,
+          use_speaker_boost: false,
         },
       }),
       signal: timeoutController.signal,
@@ -258,7 +260,7 @@ export async function* streamPcmAudioChunks(
   if (useElevenLabs) {
     let emittedAny = false;
     try {
-      for await (const chunk of streamElevenLabsPcm24k(params.text, params.signal)) {
+      for await (const chunk of streamElevenLabsPcm24k(params.text, params.signal, params.speechSpeed)) {
         emittedAny = true;
         yield chunk;
       }
