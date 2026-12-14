@@ -517,7 +517,7 @@ Put their exact message in heardTranscript. Understand Assamese, Romanized Assam
               spokenReply: {
                 type: Type.STRING,
                 description:
-                  'Natural spoken English response (2-3 short friendly sentences) ending with ONE relevant follow-up question. Plain spoken prose, no markdown or emojis.',
+                  'Concise natural spoken English. In Instant Coach Mode, if a meaningful error is present, say the corrected sentence and ask the learner to repeat it aloud; otherwise ask one relevant follow-up question. In Flow Mode, keep the conversation natural. Plain spoken prose, no markdown or emojis.',
               },
               assameseHelper: {
                 type: Type.STRING,
