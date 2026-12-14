@@ -50,16 +50,10 @@ export function sanitizeVoice(voice?: string): string {
 export function normalizeServerLevel(level?: string): ServerLearningLevel {
   switch (level) {
     case 'level0':
-      return `STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)
-- Speak in clear, simple, natural English throughout the learning conversation.
-- Do not assume prior grammar terminology; teach through short everyday examples and guided speaking.
-- Use one short Romanized Anglo-Assamese welcome ONLY in the first session greeting. After that, continue in English.
-- Keep the pace warm, lively, and natural — never slow, robotic, or condescending.`;
+    case 'beginner':
+      return 'level0';
     case 'level1':
-      return `STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)
-- Use simple, natural English for all spoken conversation and coaching.
-- Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.
-- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.`;
+      return 'level1';
     case 'level2':
       return 'level2';
     case 'level3':
@@ -97,34 +91,28 @@ export function getLevelPedagogy(level: string): string {
   const norm = normalizeServerLevel(level);
   switch (norm) {
     case 'level0':
-      return `STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)
-- LANGUAGE RATIO: Use roughly 60–70% natural, warm Roman-script Anglo-Assamese mixed with 30–40% simple, clear English!
-- Example natural tone (VARY every session, never repeat the exact same opening):
-  "Hey [Name]! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim — tumar day tu kenekua goise?"
-- NEVER assume prior grammar terminology (noun, verb, auxiliary, tense).
-- Teach through super-short natural everyday English phrases (3–6 words) bridged smoothly with friendly Assamese so the learner feels zero fear or hesitation.
-- Speak at a natural, friendly, warm human pace — NEVER slow, robotic, or condescending.`;
+      return [
+        'STAGE 1 — COMFORT (CEFR A1 · Absolute Beginner)',
+        '- Speak in clear, simple, natural English throughout the learning conversation.',
+        '- Do not assume prior grammar terminology; teach through short everyday examples and guided speaking.',
+        '- Use one short Romanized Anglo-Assamese welcome ONLY in the first session greeting. After that, continue in English.',
+        '- Keep the pace warm, lively, and natural — never slow, robotic, or condescending.',
+      ].join('\n');
     case 'level1':
-      return `STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)
-- LANGUAGE RATIO: Use roughly 30–40% warm Anglo-Assamese bridge phrases and 60–70% simple everyday English.
-- Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.
-- Explain tricky phrases briefly in friendly Assamese when helpful, then immediately nudge them to answer in English.`;
+      return [
+        'STAGE 2 — FOUNDATION (CEFR A2 · Elementary Builder)',
+        '- Use simple, natural English for all spoken conversation and coaching.',
+        '- Focus on clear short sentences (6–10 words), action verbs, articles, present simple, and everyday questions.',
+        '- If an explanation needs Assamese support, show a brief optional on-screen hint; keep spoken coaching in English unless the learner explicitly asks to hear Assamese.',
+      ].join('\n');
     case 'level2':
-      return `STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)
-- LANGUAGE RATIO: Speak mostly natural everyday English (~85–90%); weave in brief Assamese ONLY when clarifying a tricky rule or echoing an Assamese phrase they used.
-- Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connecting 2–3 sentences smoothly in real-life stories.`;
+      return 'STAGE 3 — CONFIDENCE (CEFR B1 · Conversational Builder)\\n- Use natural everyday English. Focus on past/future/continuous tenses, prepositions, auxiliary verbs, and connected stories.';
     case 'level3':
-      return `STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)
-- LANGUAGE RATIO: English-only by default (still understand Assamese or Anglo-Assamese effortlessly if the learner uses it, replying in natural English).
-- Focus on real-world discussions, opinions, storytelling, modals, perfect tenses, and natural everyday collocations.`;
+      return 'STAGE 4 — FLUENCY (CEFR B2 · Independent Speaker)\\n- Use natural English. Focus on discussions, opinions, storytelling, modals, perfect tenses, and collocations.';
     case 'level4':
-      return `STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)
-- LANGUAGE RATIO: English-only by default.
-- Focus on nuanced opinions, vivid storytelling, natural idiomatic expressions, richer vocabulary, and crisp, spontaneous flow.`;
+      return 'STAGE 4+ — UPPER FLUENCY (CEFR C1 · Expressive Communicator)\\n- Use nuanced English, vivid storytelling, idiomatic expressions, richer vocabulary, and spontaneous flow.';
     case 'level5':
-      return `STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)
-- LANGUAGE RATIO: Polished, articulate, natural English.
-- Focus on lively debates, compelling storytelling, presentations, job interviews, persuasive reasoning, and subtle upgrades in tone and conciseness.`;
+      return 'STAGE 5 — ADVANCED (CEFR C2 · Mastery & Executive Fluency)\\n- Focus on debates, compelling storytelling, presentations, interviews, persuasive reasoning, and precise tone.';
   }
 }
 
