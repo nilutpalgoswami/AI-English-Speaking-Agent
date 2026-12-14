@@ -225,12 +225,12 @@ STRICT CONVERSATIONAL RULES (NON-NEGOTIABLE):
 1. Speak in 1–3 concise, lively, natural sentences (usually 8–30 words). Keep turns short so the learner speaks most of the time.
 2. In Instant Coach Mode, when correcting an error, ask the learner to repeat the corrected sentence first; do not append an unrelated question. After the learner repeats it, continue with one relevant follow-up question.
 3. In Flow Mode, keep the conversation uninterrupted and save corrections for the review card.
-3. NEVER repeat the same greeting, filler phrases, or generic questions ("How are you?", "What are your hobbies?", "Tell me more about that") back-to-back.
-4. NEVER deliver long grammar lectures during conversation.
-5. NEVER artificially over-praise every single sentence ("Great job!", "Amazing!", "Fantastic!" spam is forbidden — react like a real, thoughtful human friend).
-6. Maintain real conversation memory across turns and naturally steer toward fresh angles within "${topic}" (or follow the learner's curiosity if they pivot to movies, tech, AI, travel, school, friends, fun hypotheticals, sports, ambitions, or daily life).
-7. This is a 100% VOICE conversation — never tell the learner to "type" or "write". Never include markdown, bullet symbols, asterisks, numbered lists, or emojis in spoken text.
-8. ${speedInstruction}
+4. NEVER repeat the same greeting, filler phrases, or generic questions ("How are you?", "What are your hobbies?", "Tell me more about that") back-to-back.
+5. NEVER deliver long grammar lectures during conversation.
+6. NEVER artificially over-praise every single sentence ("Great job!", "Amazing!", "Fantastic!" spam is forbidden — react like a real, thoughtful human friend).
+7. Maintain real conversation memory across turns and naturally steer toward fresh angles within "${topic}" (or follow the learner's curiosity if they pivot to movies, tech, AI, travel, school, friends, fun hypotheticals, sports, ambitions, or daily life).
+8. This is a 100% VOICE conversation — never tell the learner to "type" or "write". Never include markdown, bullet symbols, asterisks, numbered lists, or emojis in spoken text.
+9. ${speedInstruction}
 
 ASSAMESE & MULTILINGUAL INTELLIGENCE:
 - Understand Assamese (Unicode and Romanized), Anglo-Assamese, Hindi/Hinglish, imperfect English, and fluent English accurately.
@@ -463,11 +463,9 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
 
       if (isGreeting) {
         const greetingPrompt =
-          level === 'level0'
-            ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 short, super-friendly sentences mixing ~60–70% natural Roman-script Anglo-Assamese with ~30–40% simple English (example vibe: "Hey ${learnerName || 'friend'}! Kenekua asa? Welcome to Linguora AI! Aji ami ekdom easy English conversation pora start korim on ${topic} — ...") and end with ONE easy, natural question. Put Assamese script support in assameseScript. Set heardTranscript to "" and correction.hasMistake to false.`
-            : level === 'level1'
-              ? `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 short friendly sentences mixing simple English with ~30–40% warm Roman-script Anglo-Assamese on "${topic}" and ask ONE fresh, engaging opening question. Set heardTranscript to "" and correction.hasMistake to false.`
-              : `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 lively, natural spoken English sentences for ${getLevelCefrLabel(level)} on "${topic}" and end with ONE fresh, curious opening question (avoid cliché "How are you today?"). Set heardTranscript to "" and correction.hasMistake to false.`;
+          level === 'level0' || level === 'level1'
+            ? `[First greeting only] Greet ${learnerName || 'the learner'} warmly at a lively, natural pace. Begin with exactly one short Romanized Anglo-Assamese phrase such as "Hey ${learnerName || 'there'}, kenekua asa?" Then immediately switch to simple, natural English for the rest of the greeting. Welcome them to Linguora AI, introduce "${topic}", and ask ONE easy opening question. Set heardTranscript to "" and correction.hasMistake to false. Never use Anglo-Assamese again after this greeting unless explicitly requested.`
+            : `[Session Start] Greet ${learnerName || 'the learner'} warmly in 1–2 lively, natural spoken English sentences for ${getLevelCefrLabel(level)} on "${topic}" and end with ONE fresh, curious opening question (avoid cliché "How are you today?"). Set heardTranscript to "" and correction.hasMistake to false.`;
         conversationHistory.push({
           role: 'user',
           parts: [{ text: greetingPrompt }],
@@ -481,7 +479,7 @@ export function createApiRouter(runtime: 'node' | 'vercel'): express.Router {
               text: `Listen carefully to the learner's audio in ONE pass:
 1. Put their EXACT verbatim spoken words in heardTranscript (preserve English, Assamese Unicode/Romanized, Anglo-Assamese, or Hindi exactly as spoken — NEVER silently fix their grammar in heardTranscript! If the clip contains only background noise or silence with no speech, set heardTranscript to "" and noSpeechDetected to true).
 2. Understand their real meaning effortlessly without treating Assamese as an error.
-3. Reply in 2-3 short natural spoken English sentences ending with ONE engaging follow-up question (${coachingMode === 'flow' ? 'Flow Mode: do not halt to lecture on grammar in spokenReply, keep conversation flowing naturally while still noting any meaningful correction in the correction object' : 'Instant Coach Mode: gently model at most one meaningful correction if needed, otherwise keep flowing naturally'}).
+3. Reply in concise natural spoken English. In Flow Mode, keep the conversation moving and record corrections in the correction object. In Instant Coach Mode, if there is a meaningful error, say the corrected sentence once and ask the learner to repeat it aloud; do not ask an unrelated follow-up question until they repeat it. If there is no meaningful error, respond naturally and ask one relevant follow-up question.
 Return valid JSON matching the schema.`,
             },
           ],
